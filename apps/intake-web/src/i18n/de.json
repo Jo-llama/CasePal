@@ -31,7 +31,6 @@
   "intake.blocked_marker": "(wird geprüft)",
   "intake.try_again": "Ihre Nachricht konnte gerade nicht verarbeitet werden. Bitte versuchen Sie es erneut.",
   "intake.documents_heading": "Angeforderte Unterlagen",
-  "intake.documents_upload_soon": "Das Hochladen von Unterlagen wird im nächsten Schritt freigeschaltet.",
   "intake.to_summary": "Zusammenfassung prüfen",
   "intake.summary_ready": "Die wichtigsten Punkte sind erfasst. Bitte prüfen Sie jetzt die Zusammenfassung.",
   "summary.heading": "Zusammenfassung prüfen",
@@ -53,5 +52,18 @@
   "summary.back": "Zurück zum Gespräch",
   "summary.changed": "Die Zusammenfassung hat sich geändert. Bitte prüfen Sie sie erneut.",
   "done.heading": "Vielen Dank",
-  "done.text": "Ihre Angaben wurden an Ihre Kanzlei übermittelt. Ihre Anwältin bzw. Ihr Anwalt meldet sich bei Ihnen. Sie können dieses Fenster jetzt schließen."
+  "done.text": "Ihre Angaben wurden an Ihre Kanzlei übermittelt. Ihre Anwältin bzw. Ihr Anwalt meldet sich bei Ihnen. Sie können dieses Fenster jetzt schließen.",
+  "documents.upload": "Hochladen",
+  "documents.upload_other": "Weitere Unterlage hochladen",
+  "documents.hint": "PDF, JPG oder PNG, höchstens 20 MB. Fotos bitte gerade und gut lesbar aufnehmen.",
+  "documents.too_large": "Die Datei ist zu groß (höchstens 20 MB).",
+  "documents.status.uploaded": "hochgeladen, wird verarbeitet …",
+  "documents.status.processing": "wird verarbeitet …",
+  "documents.status.ready": "verarbeitet",
+  "documents.status.infected": "abgelehnt: Die Datei wurde als schädlich erkannt und gelöscht.",
+  "documents.status.rejected": "abgelehnt: Dateityp oder Datei nicht lesbar.",
+  "documents.status.blocked_review": "wird kurz manuell geprüft.",
+  "documents.checking": "Der Assistent liest die Unterlage …",
+  "error.unsupported_type": "Dieser Dateityp wird nicht unterstützt. Bitte laden Sie ein PDF, JPG oder PNG hoch.",
+  "error.too_large": "Die Datei ist zu groß (höchstens 20 MB)."
 }

@@ -29,6 +29,15 @@ class ApiSettings(Settings):
     session_absolute_minutes: int = 60
     cookie_secure: bool = True
 
+    # Documents (M5)
+    # Local: Azurite connection string; deployed: account URL + managed identity.
+    blob_connection_string: SecretStr = SecretStr("")
+    blob_account_url: str = ""
+    scanner: str = Field(default="stub", pattern=r"^(stub|clamav)$")
+    clamav_host: str = "clamav"
+    ocr: str = Field(default="tesseract", pattern=r"^(tesseract|none)$")
+    jobs: str = Field(default="inprocess", pattern=r"^(inprocess|immediate|procrastinate)$")
+
     # Staff auth. Local/CI only: HS256 dev tokens (python -m casepal_api.devtoken).
     dev_auth_key: SecretStr = SecretStr("")
 
@@ -47,6 +56,8 @@ class ApiSettings(Settings):
                 raise ValueError("dev auth is not allowed in deployed environments")
             if not self.cookie_secure:
                 raise ValueError("cookies must be Secure when deployed")
+            if self.scanner == "stub":
+                raise ValueError("a real malware scanner is required when deployed")
             if len(self.otp_key.get_secret_value()) < 64:
                 raise ValueError("otp_key must be set (32 bytes hex) when deployed")
         return self

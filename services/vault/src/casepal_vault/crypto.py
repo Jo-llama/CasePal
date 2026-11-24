@@ -86,6 +86,15 @@ def decrypt(dek: bytes, blob: bytes, aad: str) -> str:
     return AESGCM(dek).decrypt(blob[:_NONCE], blob[_NONCE:], aad.encode()).decode("utf-8")
 
 
+def wrap_with(dek: bytes, key: bytes, aad: str) -> bytes:
+    nonce = os.urandom(_NONCE)
+    return nonce + AESGCM(dek).encrypt(nonce, key, aad.encode())
+
+
+def unwrap_with(dek: bytes, wrapped: bytes, aad: str) -> bytes:
+    return AESGCM(dek).decrypt(wrapped[:_NONCE], wrapped[_NONCE:], aad.encode())
+
+
 def case_blind_key(master: bytes, case_id: str) -> bytes:
     return HKDF(
         algorithm=hashes.SHA256(),

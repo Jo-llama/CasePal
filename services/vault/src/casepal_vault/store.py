@@ -34,6 +34,7 @@ from casepal_vault.policy import (
     AuditEvent,
     AuditSink,
     Principal,
+    PrincipalKind,
 )
 
 _log = get_logger("vault")
@@ -398,6 +399,44 @@ class VaultStore:
             if entry is None or dek is None:
                 raise RevealDenied("reveal_contact")
             return crypto.decrypt(dek, entry.ciphertext, f"{case_id}|{entry.token}")
+
+    # ---- document keys (originals are encrypted outside the vault) ------------------------
+
+    def wrap_document_key(self, case_id: str, document_id: str, key: bytes) -> bytes:
+        """Wrap a per-document key with the case DEK: shredding the case shreds its documents."""
+        if len(key) != 32:
+            raise ValueError("document key must be 32 bytes")
+        with self._sessions.begin() as s:
+            dek = self._require_dek(s, case_id)
+        return crypto.wrap_with(dek, key, f"{case_id}|doc|{document_id}")
+
+    def unwrap_document_key(
+        self, case_id: str, document_id: str, wrapped: bytes, principal: Principal
+    ) -> bytes:
+        """Originals: only the handling lawyer (policy) or the document pipeline. Audited."""
+        if principal.kind is PrincipalKind.DOCUMENT_PIPELINE:
+            allowed = True
+        else:
+            allowed = principal.kind is PrincipalKind.HANDLING_LAWYER and self._policy.can_reveal(
+                principal, case_id
+            )
+        self._audit.record(
+            AuditEvent(
+                "open_original",
+                "allowed" if allowed else "denied",
+                case_id,
+                principal.kind.value,
+                principal.subject_id,
+                (document_id,),
+            )
+        )
+        if not allowed:
+            raise RevealDenied("open_original")
+        with self._sessions() as s:
+            dek = self._dek(s, case_id, create=False)
+        if dek is None:
+            raise RevealDenied("case_shredded")
+        return crypto.unwrap_with(dek, wrapped, f"{case_id}|doc|{document_id}")
 
     # ---- drafts -------------------------------------------------------------------------
 

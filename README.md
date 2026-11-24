@@ -17,8 +17,9 @@ legal advice to the client (RDG).
 | M2 Pseudonymiser, vault, fail-closed, leak suite v1 | done |
 | M3 Cases, secure links, OTP, intake entry app | done |
 | M4 Intake agent, Kündigung template, chat, summary | done |
-| M5 Documents: scan, OCR, redaction | next |
-| M6–M9 | see architecture.md |
+| M5 Documents: scan, OCR, redaction, cross-check | done |
+| M6 Legal sources and search index | next |
+| M7–M9 | see architecture.md |
 
 ## Local development
 
@@ -62,6 +63,8 @@ libs/casepal_llm      the only place model calls are made; leak interceptor; moc
 services/api          FastAPI: staff API, client links/OTP/sessions, intake gate, review queue
 apps/intake-web       Next.js client intake (link entry, code, chat, summary, confirmation)
 config/templates/     case-type templates (facts, hints, document checklist)
+services/worker       document worker image (procrastinate + Tesseract)
+libs/casepal_docs     storage, malware scan, text/OCR extraction, redaction
 services/vault        pseudonym vault: envelope encryption, blind index, reveal, shredding
 services/pseudonymizer  Presidio + de_core_news_lg + German recognisers, Azure PII (+ CI replay)
 config/               generalisation buckets, PII keep-list (config, not code)

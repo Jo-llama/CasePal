@@ -284,3 +284,5 @@ class Accepted:
     receipt: str
     tokens: tuple[str, ...] = field(default=())
     generalisations: tuple[str, ...] = field(default=())
+    # Replaced/generalised ranges in input offsets (for redacting document images).
+    redactions: tuple[tuple[int, int], ...] = field(default=())

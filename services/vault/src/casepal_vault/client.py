@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -112,6 +113,25 @@ class VaultApiClient(VaultHttpClient):
         )
         text = data.get("text")
         return None if text is None else str(text)
+
+    def wrap_document_key(self, case_id: str, document_id: str, key: bytes) -> bytes:
+        data = self._post(
+            f"/v1/cases/{case_id}/documents/{document_id}/key/wrap",
+            {"key_b64": base64.b64encode(key).decode()},
+        )
+        return base64.b64decode(str(data["wrapped_b64"]))
+
+    def unwrap_document_key(
+        self, case_id: str, document_id: str, wrapped: bytes, principal: Principal
+    ) -> bytes:
+        data = self._post(
+            f"/v1/cases/{case_id}/documents/{document_id}/key/unwrap",
+            {
+                "wrapped_b64": base64.b64encode(wrapped).decode(),
+                "principal": {"kind": principal.kind.value, "subject_id": principal.subject_id},
+            },
+        )
+        return base64.b64decode(str(data["key_b64"]))
 
     def reveal_contact(self, case_id: str, token: str, *, purpose: str) -> str:
         data = self._post(

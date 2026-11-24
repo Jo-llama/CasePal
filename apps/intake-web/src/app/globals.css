@@ -199,3 +199,27 @@ button.link {
   width: auto;
   margin-top: 0.3rem;
 }
+
+label.button.file {
+  display: inline-block;
+  margin: 0.4rem 0 0.8rem;
+  padding: 0.35rem 0.9rem;
+  font-weight: normal;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+label.button.file.disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.documents ul {
+  padding-left: 1.2rem;
+}
+
+.uploads {
+  margin: 0.2rem 0;
+}

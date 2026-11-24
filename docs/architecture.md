@@ -150,3 +150,16 @@ Known gaps:
   needed before scaling out (M9).
 - **EN/PL prompts and UI** fall back to German; translations follow.
 - **Deadline alerts** for the lawyer (§ 4 KSchG) are computed in M7 from the recorded dates.
+
+## Status after M5 — documents
+
+Upload → type/size check → original encrypted with a per-document key (wrapped by the vault) →
+worker: malware scan → text layer or OCR → every page through the pseudonymiser (fail closed) →
+pseudonymised page text + rasterised redacted copy → the agent cross-checks the pages against the
+client's account. See ADR-0019.
+
+Known gaps:
+- Scans: logos/signatures/handwriting are only redacted where OCR found text (ADR-0019).
+- Defender for Storage quarantine flow and Azure Document Intelligence OCR are wired in M9; locally
+  the stub scanner (EICAR) or ClamAV (`--profile clamav`) and Tesseract run.
+- Tesseract is not installed in the development WSL; the OCR test runs in CI and the worker image.

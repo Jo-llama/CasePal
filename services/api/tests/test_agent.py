@@ -5,19 +5,16 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 from casepal_api.auth import StaffRole
 from casepal_api.db import Fact, Message, ReviewItem
-from casepal_api.notify import InMemoryNotifier
 from casepal_llm.interceptor import RecordingBackend
 from casepal_llm.testing import MockStep, ScriptedBackend, WireToolCall
 
-from .conftest import Auth, DictionaryPseudonymiser
-from .test_intake_entry import H, Invite, _login, invite  # noqa: F401 - fixture import
+from .conftest import DictionaryPseudonymiser, H, Invite
 
 LAWYER = StaffRole.HANDLING_LAWYER
 
@@ -39,24 +36,6 @@ def _events(client: TestClient, message: str) -> list[dict[str, Any]]:
 
 def _visible(events: list[dict[str, Any]]) -> str:
     return "".join(e["text"] for e in events if e["type"] == "delta")
-
-
-@pytest.fixture
-def session(
-    client: TestClient,
-    auth: Auth,
-    notifier: InMemoryNotifier,
-    invite: Invite,  # noqa: F811
-) -> Invite:
-    lawyer = auth("lawyer-1", LAWYER)
-    r = client.post(
-        f"/staff/cases/{invite.case_id}/participants",
-        json={"entity_type": "PERSON", "role": "VORGESETZTER", "value": "Detlef Ommerborn"},
-        headers=lawyer,
-    )
-    assert r.status_code == 201
-    _login(client, notifier, invite)
-    return invite
 
 
 def test_turn_records_facts_and_streams_real_names_to_the_client(

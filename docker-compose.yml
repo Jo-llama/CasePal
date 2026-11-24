@@ -1,6 +1,9 @@
 # Local development stack. Synthetic data only.
-# M5 adds: clamav. M8 adds: staff-web.
+# M8 adds: staff-web. Optional: `docker compose --profile clamav up` for a real malware scanner.
 name: casepal
+
+# Azurite's well-known development account (public, documented by Microsoft; not a secret).
+x-azurite: &azurite-conn "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
 
 x-local-secrets: &local-secrets
   CASEPAL_ENV: local
@@ -57,7 +60,7 @@ services:
 
   api:
     build: { context: ., dockerfile: services/api/Dockerfile }
-    environment:
+    environment: &api-env
       <<: *local-secrets
       CASEPAL_LLM_PROVIDER: ${CASEPAL_LLM_PROVIDER:-mock}
       CASEPAL_AZURE_OPENAI_ENDPOINT: ${CASEPAL_AZURE_OPENAI_ENDPOINT:-}
@@ -75,6 +78,10 @@ services:
       CASEPAL_INTAKE_BASE_URL: http://localhost:3000
       CASEPAL_COOKIE_SECURE: "false"  # local http only; refused when deployed
       CASEPAL_SMTP_HOST: mailpit
+      CASEPAL_BLOB_CONNECTION_STRING: *azurite-conn
+      CASEPAL_JOBS: procrastinate
+      CASEPAL_SCANNER: ${CASEPAL_SCANNER:-stub}  # clamav with --profile clamav
+      CASEPAL_CLAMAV_HOST: clamav
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -83,6 +90,17 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 10s
       retries: 5
+
+  worker:  # document processing (procrastinate on Postgres, Tesseract OCR)
+    build: { context: ., dockerfile: services/worker/Dockerfile }
+    environment: *api-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      api: { condition: service_healthy }
+
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [clamav]
 
   intake-web:
     build:

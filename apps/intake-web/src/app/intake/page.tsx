@@ -4,22 +4,34 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorMessage, t } from "@/i18n";
-import { ApiError, intakeApi, streamIntake } from "@/lib/api";
+import { ApiError, MAX_UPLOAD_BYTES, intakeApi, streamIntake, uploadDocument } from "@/lib/api";
+import type { IntakeEvent } from "@/lib/sse";
 
 type ChatMessage = { sender: "client" | "agent"; text: string; blocked: boolean };
-type DocumentItem = { key: string; label: string; reason: string };
-type History = { messages: ChatMessage[]; documents: DocumentItem[]; summary_ready: boolean };
+type RequestedDocument = { key: string; label: string; reason: string };
+type UploadedDocument = {
+  id: string;
+  checklist_key: string | null;
+  label: string | null;
+  status: string;
+  checked: boolean;
+};
+type History = { messages: ChatMessage[]; documents: RequestedDocument[]; summary_ready: boolean };
 type SessionInfo = { title: string | null };
 
 const DRAFT_MS = 1500;
+const POLL_MS = 2000;
+const TERMINAL = new Set(["ready", "infected", "rejected", "blocked_review"]);
 
 export default function IntakeChatPage() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [requested, setRequested] = useState<RequestedDocument[]>([]);
+  const [uploads, setUploads] = useState<UploadedDocument[]>([]);
   const [summaryReady, setSummaryReady] = useState(false);
   const [composer, setComposer] = useState("");
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -35,11 +47,13 @@ export default function IntakeChatPage() {
       try {
         const info = await intakeApi<SessionInfo>("/session");
         const history = await intakeApi<History>("/messages");
+        const docs = await intakeApi<{ documents: UploadedDocument[] }>("/documents");
         const draft = await intakeApi<{ data: { composer?: string } }>("/draft");
         if (cancelled) return;
         setSession(info);
         setMessages(history.messages);
-        setDocuments(history.documents);
+        setRequested(history.documents);
+        setUploads(docs.documents);
         setSummaryReady(history.summary_ready);
         setComposer(draft.data.composer ?? "");
       } catch (e) {
@@ -62,6 +76,38 @@ export default function IntakeChatPage() {
     }, DRAFT_MS);
   }
 
+  /** Streams an agent answer into the chat (chat turn or document cross-check). */
+  async function runStream(path: string, body: unknown) {
+    let agentIndex = -1;
+    await streamIntake(path, body, (event: IntakeEvent) => {
+      if (event.type === "delta") {
+        setMessages((m) => {
+          const next = [...m];
+          if (agentIndex === -1) {
+            agentIndex = next.length;
+            next.push({ sender: "agent", text: "", blocked: false });
+          }
+          next[agentIndex] = { ...next[agentIndex], text: next[agentIndex].text + event.text };
+          return next;
+        });
+      } else if (event.type === "blocked") {
+        setMessages((m) => {
+          const next = [...m];
+          next[next.length - 1] = { ...next[next.length - 1], blocked: true };
+          return [...next, { sender: "agent", text: t(event.message_key), blocked: false }];
+        });
+      } else if (event.type === "document") {
+        setRequested((d) =>
+          d.some((x) => x.key === event.key) ? d : [...d, { key: event.key, label: event.label, reason: event.reason }],
+        );
+      } else if (event.type === "done") {
+        setSummaryReady(event.summary_ready);
+      } else if (event.type === "error") {
+        setError(t(event.message_key));
+      }
+    });
+  }
+
   async function send(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
@@ -70,38 +116,35 @@ export default function IntakeChatPage() {
     setComposer("");
     saveDraft("");
     setMessages((m) => [...m, { sender: "client", text: trimmed, blocked: false }]);
-    let agentIndex = -1;
     try {
-      await streamIntake("/messages", { text: trimmed }, (event) => {
-        if (event.type === "delta") {
-          setMessages((m) => {
-            const next = [...m];
-            if (agentIndex === -1) {
-              agentIndex = next.length;
-              next.push({ sender: "agent", text: "", blocked: false });
-            }
-            next[agentIndex] = { ...next[agentIndex], text: next[agentIndex].text + event.text };
-            return next;
-          });
-        } else if (event.type === "blocked") {
-          setMessages((m) => {
-            const next = [...m];
-            next[next.length - 1] = { ...next[next.length - 1], blocked: true };
-            return [...next, { sender: "agent", text: t(event.message_key), blocked: false }];
-          });
-        } else if (event.type === "document") {
-          setDocuments((d) =>
-            d.some((x) => x.key === event.key) ? d : [...d, { key: event.key, label: event.label, reason: event.reason }],
-          );
-        } else if (event.type === "done") {
-          setSummaryReady(event.summary_ready);
-        } else if (event.type === "error") {
-          setError(t(event.message_key));
-        }
-      });
+      await runStream("/messages", { text: trimmed });
     } catch (e) {
       fail(e);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function upload(file: File, checklistKey: string | null) {
+    setError(null);
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError(t("documents.too_large"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const uploaded = await uploadDocument<UploadedDocument>(file, checklistKey);
+      setUploads((u) => [...u, uploaded]);
+      const doc = await waitUntilProcessed(uploaded, setUploads);
+      if (doc.status === "ready" && !doc.checked) {
+        setNote(t("documents.checking"));
+        await runStream(`/documents/${doc.id}/check`, {});
+        setUploads((u) => u.map((d) => (d.id === doc.id ? { ...d, checked: true } : d)));
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setNote(null);
       setBusy(false);
     }
   }
@@ -115,6 +158,8 @@ export default function IntakeChatPage() {
   }
 
   if (!session) return error ? <p role="alert">{error}</p> : null;
+
+  const uploadsFor = (key: string | null) => uploads.filter((u) => u.checklist_key === key);
 
   return (
     <section>
@@ -130,7 +175,7 @@ export default function IntakeChatPage() {
             {m.blocked && <span className="note"> {t("intake.blocked_marker")}</span>}
           </li>
         ))}
-        {busy && <li className="note">{t("intake.thinking")}</li>}
+        {busy && <li className="note">{note ?? t("intake.thinking")}</li>}
       </ol>
       <div ref={endRef} />
 
@@ -139,7 +184,6 @@ export default function IntakeChatPage() {
           {error}
         </p>
       )}
-
       {summaryReady && <p className="notice">{t("intake.summary_ready")}</p>}
 
       <form
@@ -169,19 +213,23 @@ export default function IntakeChatPage() {
         </div>
       </form>
 
-      {documents.length > 0 && (
-        <section className="documents">
-          <h2>{t("intake.documents_heading")}</h2>
-          <ul>
-            {documents.map((d) => (
-              <li key={d.key}>
-                <strong>{d.label}</strong> – {d.reason}
-              </li>
-            ))}
-          </ul>
-          <p className="note">{t("intake.documents_upload_soon")}</p>
-        </section>
-      )}
+      <section className="documents">
+        <h2>{t("intake.documents_heading")}</h2>
+        <p className="note">{t("documents.hint")}</p>
+        <ul>
+          {requested.map((d) => (
+            <li key={d.key}>
+              <strong>{d.label}</strong> – {d.reason}
+              <UploadStatus uploads={uploadsFor(d.key)} />
+              <FilePicker label={t("documents.upload")} disabled={busy} onFile={(f) => void upload(f, d.key)} />
+            </li>
+          ))}
+          <li>
+            <UploadStatus uploads={uploadsFor(null)} />
+            <FilePicker label={t("documents.upload_other")} disabled={busy} onFile={(f) => void upload(f, null)} />
+          </li>
+        </ul>
+      </section>
 
       <div className="actions">
         <Link className="button" href="/intake/summary">
@@ -192,5 +240,51 @@ export default function IntakeChatPage() {
         </button>
       </div>
     </section>
+  );
+}
+
+async function waitUntilProcessed(
+  start: UploadedDocument,
+  onList: (docs: UploadedDocument[]) => void,
+): Promise<UploadedDocument> {
+  let current = start;
+  while (!TERMINAL.has(current.status)) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    const all = await intakeApi<{ documents: UploadedDocument[] }>("/documents");
+    onList(all.documents);
+    current = all.documents.find((d) => d.id === start.id) ?? current;
+  }
+  return current;
+}
+
+function UploadStatus({ uploads }: { uploads: UploadedDocument[] }) {
+  if (uploads.length === 0) return null;
+  return (
+    <ul className="uploads">
+      {uploads.map((u) => (
+        <li key={u.id} className="note">
+          {t(`documents.status.${u.status}`)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function FilePicker({ label, disabled, onFile }: { label: string; disabled: boolean; onFile: (f: File) => void }) {
+  return (
+    <label className={`button secondary file ${disabled ? "disabled" : ""}`}>
+      {label}
+      <input
+        type="file"
+        accept="application/pdf,image/jpeg,image/png"
+        disabled={disabled}
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) onFile(file);
+        }}
+      />
+    </label>
   );
 }

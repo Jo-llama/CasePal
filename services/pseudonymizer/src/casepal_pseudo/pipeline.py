@@ -10,7 +10,8 @@
 7. Merge overlapping spans (dictionary first, then longer, then higher score) and replace.
 8. Second scan: dictionary + every detector on the result. Any hit outside pseudonym tokens →
    FailClosed(residual_pii). Detector unavailable → FailClosed(detector_unavailable).
-9. Seal the result with a receipt (VerifiedPseudonymisedText).
+9. Seal the result with a receipt (VerifiedPseudonymisedText). ``redactions`` lists every replaced
+   or generalised range in *input* offsets (NFC text), for redacting document images.
 """
 
 from __future__ import annotations
@@ -67,6 +68,16 @@ def _merge(spans: Sequence[_Span]) -> list[_Span]:
         if all(span.end <= c.start or span.start >= c.end for c in chosen):
             chosen.append(span)
     return sorted(chosen, key=lambda s: s.start)
+
+
+def _merge_ranges(ranges: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(r for r in ranges if r[1] > r[0]):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return tuple(merged)
 
 
 def _token_ranges(text: str) -> list[tuple[int, int]]:
@@ -185,8 +196,10 @@ class Pseudonymiser:
 
         # 7. merge and replace (right to left)
         tokens_used: list[str] = []
+        redactions: list[tuple[int, int]] = list(generalised.tracked.edited)
         out = work
         for span in reversed(_merge(spans)):
+            redactions.append(generalised.tracked.input_range(span.start, span.end))
             token = span.token
             if token is None:  # a detector span inside a known value that won the merge
                 assert span.entity_type is not None  # noqa: S101
@@ -209,6 +222,7 @@ class Pseudonymiser:
             receipt=sealed.receipt,
             tokens=tuple(sorted(set(tokens_used))),
             generalisations=generalised.applied,
+            redactions=_merge_ranges(redactions),
         )
 
     def _second_scan(self, case_id: str, text: str) -> FailClosed | None:

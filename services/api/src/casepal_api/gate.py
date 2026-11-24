@@ -130,6 +130,7 @@ class PseudonymiserHttpClient:
                 receipt=data["receipt"],
                 tokens=tuple(data.get("tokens", [])),
                 generalisations=tuple(data.get("generalisations", [])),
+                redactions=tuple((int(a), int(b)) for a, b in data.get("redactions", [])),
             )
         return FailClosed(
             reason=str(data.get("reason", "pipeline_error")),

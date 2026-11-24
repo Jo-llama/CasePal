@@ -25,7 +25,7 @@ from casepal_api.gate import Blocked, IntakeGate
 from casepal_api.templates import CaseTemplate, TemplateRegistry
 from casepal_core.logging import get_logger
 from casepal_core.prompts import PromptRegistry, TrustedPrompt
-from casepal_core.sealed import ModelOutput, Provenance, restore
+from casepal_core.sealed import ModelOutput, Provenance, VerifiedPseudonymisedText, restore
 from casepal_llm import (
     ChatMessage,
     ChatRequest,
@@ -86,6 +86,16 @@ class TurnDone:
 
 
 AgentEvent = Delta | MessageBlocked | DocumentRequested | TurnDone
+
+
+@dataclass(frozen=True, slots=True)
+class FactSource:
+    """Provenance of facts recorded in a round (brief §3)."""
+
+    kind: str  # message | document
+    message_id: str | None = None
+    document_id: str | None = None
+    page: int | None = None
 
 
 class IntakeAgent:
@@ -254,20 +264,24 @@ class IntakeAgent:
     # ---- tools --------------------------------------------------------------------------
 
     def _run_tool(
-        self, case_id: str, template: CaseTemplate, call: ToolCall, message_id: str
+        self, case_id: str, template: CaseTemplate, call: ToolCall, source: FactSource
     ) -> tuple[bool, DocumentRequested | None]:
         try:
             args = self._llm.tool_arguments(call, case_id)
         except ValueError:
             return False, None
         if call.name == RECORD_FACT:
-            return self._record_fact(case_id, template, args, message_id), None
+            return self._record_fact(case_id, template, args, source), None
         if call.name == REQUEST_DOCUMENT:
-            return self._request_document(case_id, template, args, message_id)
+            return self._request_document(case_id, template, args, source)
         return False, None  # unknown tool: never executed
 
     def _record_fact(
-        self, case_id: str, template: CaseTemplate, args: Mapping[str, ModelOutput], message_id: str
+        self,
+        case_id: str,
+        template: CaseTemplate,
+        args: Mapping[str, ModelOutput],
+        source: FactSource,
     ) -> bool:
         if set(args) != {"key", "value", "certainty"}:
             return False
@@ -284,8 +298,10 @@ class IntakeAgent:
                 value_provenance=Provenance.MODEL_OUTPUT.value,
                 value_receipt=value.receipt,
                 certainty=certainty,
-                source_kind="message",
-                source_message_id=message_id,
+                source_kind=source.kind,
+                source_message_id=source.message_id,
+                source_document_id=source.document_id,
+                source_page=source.page,
             )
             s.add(fact)
             s.flush()
@@ -299,11 +315,15 @@ class IntakeAgent:
                     )
                 ):
                     old.superseded_by = fact.id
-        _log.info("fact.recorded", case_id=case_id, message_id=message_id, status=key)
+        _log.info("fact.recorded", case_id=case_id, source=source.kind, status=key)
         return True
 
     def _request_document(
-        self, case_id: str, template: CaseTemplate, args: Mapping[str, ModelOutput], message_id: str
+        self,
+        case_id: str,
+        template: CaseTemplate,
+        args: Mapping[str, ModelOutput],
+        source: FactSource,
     ) -> tuple[bool, DocumentRequested | None]:
         if set(args) != {"checklist_key"}:
             return False, None
@@ -319,10 +339,12 @@ class IntakeAgent:
             if exists is None:
                 s.add(
                     DocumentRequest(
-                        case_id=case_id, checklist_key=spec.key, requested_in_message_id=message_id
+                        case_id=case_id,
+                        checklist_key=spec.key,
+                        requested_in_message_id=source.message_id,
                     )
                 )
-        _log.info("document.requested", case_id=case_id, message_id=message_id, status=spec.key)
+        _log.info("document.requested", case_id=case_id, source=source.kind, status=spec.key)
         # The explanation shown to the client comes from the template, not from the model.
         return True, DocumentRequested(spec.key, spec.label, spec.reason)
 
@@ -370,25 +392,42 @@ class IntakeAgent:
             return
 
         mapping = await self.client_mapping(case_id, invitation_id)
-        history = self._history(case_id)
+        async for event in self._rounds(
+            case_id, template, self._history(case_id), mapping, FactSource("message", message_id)
+        ):
+            yield event
+        yield TurnDone(self.summary_ready(case_id, template))
+
+    async def _rounds(
+        self,
+        case_id: str,
+        template: CaseTemplate,
+        history: list[ChatMessage],
+        mapping: Mapping[str, str],
+        source: FactSource,
+        *,
+        visible: bool = True,
+    ) -> AsyncIterator[AgentEvent]:
+        """Model rounds with tool execution. ``visible=False``: internal reading (document pages) —
+        nothing is streamed to the client or stored as a chat message."""
         pending: list[ChatMessage] = []
         for _ in range(MAX_TOOL_ROUNDS):
             stream = StreamReidentifier(mapping)
             result = None
             request = self._request(case_id, template, history, pending)
             async for event in self._llm.stream(request):
-                if isinstance(event, TextDelta):
-                    visible = stream.feed(event.text.text)
-                    if visible:
-                        yield Delta(visible)
+                if isinstance(event, TextDelta) and visible:
+                    shown = stream.feed(event.text.text)
+                    if shown:
+                        yield Delta(shown)
                 elif isinstance(event, StreamDone):
                     result = event.result
-            rest = stream.flush()
+            rest = stream.flush() if visible else ""
             if rest:
                 yield Delta(rest)
             if result is None:
                 break
-            if result.content.text.strip():
+            if visible and result.content.text.strip():
                 with self._sessions.begin() as s:
                     s.add(
                         Message(
@@ -407,7 +446,7 @@ class IntakeAgent:
                 ChatMessage(Role.ASSISTANT, (result.content,), tool_calls=result.tool_calls)
             )
             for call in result.tool_calls:
-                ok, doc = self._run_tool(case_id, template, call, message_id)
+                ok, doc = self._run_tool(case_id, template, call, source)
                 if doc is not None:
                     yield doc
                 pending.append(
@@ -417,7 +456,60 @@ class IntakeAgent:
                         tool_call_id=call.id,
                     )
                 )
-        yield TurnDone(self.summary_ready(case_id, template))
+
+    # ---- document cross-check (M5) --------------------------------------------------------
+
+    async def document_turn(
+        self,
+        case_id: str,
+        invitation_id: str,
+        document_id: str,
+        checklist_key: str | None,
+        pages: Sequence[tuple[int, VerifiedPseudonymisedText]],
+    ) -> AsyncIterator[AgentEvent]:
+        """Read each pseudonymised page (facts get document + page as source), then answer the
+        client with at most two questions about contradictions with their account."""
+        lock = self._locks.setdefault(case_id, asyncio.Lock())
+        async with lock:
+            template = self.template_for(case_id)
+            label_name = (
+                f"doc_label/{template.id}/{checklist_key}"
+                if checklist_key and template.document(checklist_key)
+                else "doc_label/other"
+            )
+            base = self._history(case_id)
+            for page_no, text in pages:
+                page_message = ChatMessage(
+                    Role.USER,
+                    (
+                        self._p("document_check_page"),
+                        self._p(label_name),
+                        self._p("data_block_open"),
+                        text,
+                        self._p("data_block_close"),
+                        self._p("document_check_task"),
+                    ),
+                )
+                async for event in self._rounds(
+                    case_id,
+                    template,
+                    [*base, page_message],
+                    {},
+                    FactSource("document", document_id=document_id, page=page_no),
+                    visible=False,
+                ):
+                    yield event
+            mapping = await self.client_mapping(case_id, invitation_id)
+            reply = ChatMessage(Role.USER, (self._p("document_check_reply"), self._p(label_name)))
+            async for event in self._rounds(
+                case_id,
+                template,
+                [*base, reply],
+                mapping,
+                FactSource("document", document_id=document_id),
+            ):
+                yield event
+            yield TurnDone(self.summary_ready(case_id, template))
 
     # ---- client view --------------------------------------------------------------------
 

@@ -12,7 +12,7 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -23,6 +23,8 @@ from casepal_api.links import IntakeError
 from casepal_api.services import Services
 from casepal_core.logging import get_logger
 from casepal_core.pii import EntityType, RoleLabel
+from casepal_vault.policy import Principal, PrincipalKind
+from casepal_vault.store import RevealDenied
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 _log = get_logger("staff")
@@ -289,3 +291,66 @@ def revoke_invitation(
     except IntakeError:
         raise HTTPException(status_code=404) from None
     return {"status": "revoked"}
+
+
+# ---- documents (M5) ---------------------------------------------------------------------
+
+
+@router.get("/cases/{case_id}/documents")
+def list_documents(case_id: str, svc: Svc, principal: Staff) -> dict[str, list[dict[str, object]]]:
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=False)
+    return {
+        "documents": [
+            {
+                "id": d.id,
+                "checklist_key": d.checklist_key,
+                "status": d.status,
+                "reason": d.reason,
+                "kind": d.kind,
+                "pages": d.page_count,
+                "size_bytes": d.size_bytes,
+                "sha256": d.sha256,
+            }
+            for d in svc.documents.for_case(case_id)
+        ]
+    }
+
+
+@router.get("/cases/{case_id}/documents/{document_id}/redacted")
+def redacted_document(case_id: str, document_id: str, svc: Svc, principal: Staff) -> Response:
+    """Redacted copy: handling lawyer and assigned assistants."""
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=False)
+    data = svc.documents.redacted(case_id, document_id)
+    if data is None:
+        raise HTTPException(status_code=404)
+    return Response(
+        data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{document_id}-geschwaerzt.pdf"'},
+    )
+
+
+_MEDIA = {"pdf": "application/pdf", "png": "image/png", "jpeg": "image/jpeg"}
+
+
+@router.get("/cases/{case_id}/documents/{document_id}/original")
+def original_document(case_id: str, document_id: str, svc: Svc, principal: Staff) -> Response:
+    """Original: handling lawyer only (brief §2). The vault checks and audits the key opening."""
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+    try:
+        found = svc.documents.original(
+            case_id, document_id, Principal(PrincipalKind.HANDLING_LAWYER, principal.oid)
+        )
+    except RevealDenied:
+        raise HTTPException(status_code=404) from None
+    if found is None:
+        raise HTTPException(status_code=404)
+    data, kind = found
+    return Response(
+        data,
+        media_type=_MEDIA.get(kind, "application/octet-stream"),
+        headers={"Content-Disposition": f'attachment; filename="{document_id}-original.{kind}"'},
+    )

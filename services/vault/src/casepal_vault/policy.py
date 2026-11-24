@@ -15,6 +15,7 @@ class PrincipalKind(StrEnum):
     CLIENT_SESSION = "client_session"
     ASSISTANT = "assistant"
     ADMIN = "admin"
+    DOCUMENT_PIPELINE = "document_pipeline"  # service: may open originals for OCR, nothing else
 
 
 # Defence in depth: whatever a policy says, only these kinds can ever see real values.

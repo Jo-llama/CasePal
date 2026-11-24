@@ -11,18 +11,30 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from casepal_api.agent.agent import Delta, DocumentRequested, MessageBlocked, TurnDone
-from casepal_api.db import Case, DocumentRequest, Fact, Message, SummaryConfirmation
+from casepal_api.db import Case, Document, DocumentRequest, Fact, Message, SummaryConfirmation
+from casepal_api.documents import UploadError
 from casepal_api.gate import Blocked, GateError
 from casepal_api.links import ActiveSession, IntakeError
 from casepal_api.services import Services
 from casepal_core.logging import get_logger
-from casepal_core.sealed import Provenance
+from casepal_core.sealed import Provenance, restore
+from casepal_docs.formats import MAX_BYTES
 from casepal_vault.policy import Principal, PrincipalKind
 
 _log = get_logger("intake")
@@ -247,6 +259,102 @@ async def history(session: ClientSessionDep, svc: Svc) -> dict[str, Any]:
         "documents": documents,
         "summary_ready": svc.agent.summary_ready(session.case_id, template),
     }
+
+
+# ---- documents (M5) ------------------------------------------------------------------------
+
+
+def _document_view(svc: Services, template_id: str, doc: Document) -> dict[str, Any]:
+    template = svc.templates.get(template_id)
+    spec = template.document(doc.checklist_key) if template and doc.checklist_key else None
+    return {
+        "id": doc.id,
+        "checklist_key": doc.checklist_key,
+        "label": spec.label if spec else None,
+        "status": doc.status,
+        "reason": doc.reason,
+        "checked": doc.checked,
+    }
+
+
+@router.post("/documents", status_code=202)
+async def upload_document(
+    session: ClientSessionDep,
+    svc: Svc,
+    file: Annotated[UploadFile, File()],
+    checklist_key: Annotated[str | None, Form(max_length=64)] = None,
+) -> dict[str, Any]:
+    template = svc.agent.template_for(session.case_id)
+    if checklist_key is not None and template.document(checklist_key) is None:
+        raise HTTPException(status_code=422, detail="unknown_document")
+    data = await file.read(MAX_BYTES + 1)
+    try:
+        document_id = await asyncio.to_thread(
+            svc.documents.upload, session.case_id, data, checklist_key
+        )
+    except UploadError as exc:
+        code = (
+            413 if exc.reason == "too_large" else 415 if exc.reason == "unsupported_type" else 422
+        )
+        raise HTTPException(status_code=code, detail=exc.reason) from None
+    finally:
+        del data
+    await svc.jobs.enqueue(document_id)
+    doc = next(d for d in svc.documents.for_case(session.case_id) if d.id == document_id)
+    return _document_view(svc, template.id, doc)
+
+
+@router.get("/documents")
+def list_documents(session: ClientSessionDep, svc: Svc) -> dict[str, Any]:
+    template = svc.agent.template_for(session.case_id)
+    return {
+        "documents": [
+            _document_view(svc, template.id, d) for d in svc.documents.for_case(session.case_id)
+        ]
+    }
+
+
+@router.post("/documents/{document_id}/check")
+async def check_document(
+    document_id: str, session: ClientSessionDep, svc: Svc
+) -> StreamingResponse:
+    """The agent reads the pseudonymised pages and asks about contradictions (SSE)."""
+    doc = next((d for d in svc.documents.for_case(session.case_id) if d.id == document_id), None)
+    if doc is None:
+        raise HTTPException(status_code=404)
+    if doc.status != "ready" or doc.checked:
+        raise HTTPException(
+            status_code=409, detail=doc.status if doc.status != "ready" else "checked"
+        )
+    pages = [
+        (p.page_no, restore("pseudonymised", p.text, session.case_id, p.receipt))
+        for p in svc.documents.pages(session.case_id, document_id)
+        if p.text and p.receipt
+    ]
+    svc.documents.mark_checked(document_id)
+
+    async def events() -> AsyncIterator[bytes]:
+        try:
+            async for event in svc.agent.document_turn(
+                session.case_id,
+                session.invitation_id,
+                document_id,
+                doc.checklist_key,
+                pages,  # type: ignore[arg-type]
+            ):
+                if isinstance(event, Delta):
+                    yield _sse({"type": "delta", "text": event.text})
+                elif isinstance(event, TurnDone):
+                    yield _sse({"type": "done", "summary_ready": event.summary_ready})
+        except Exception as exc:
+            _log.error("intake.document_check_failed", case_id=session.case_id, exc_info=exc)
+            yield _sse({"type": "error", "message_key": "intake.try_again"})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 # ---- summary, correction, confirmation (M4) ------------------------------------------------

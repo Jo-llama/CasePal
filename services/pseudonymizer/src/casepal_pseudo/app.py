@@ -90,6 +90,7 @@ def create_app(pseudonymiser: Pseudonymiser, settings: PseudoSettings) -> FastAP
                 "receipt": outcome.receipt,
                 "tokens": list(outcome.tokens),
                 "generalisations": list(outcome.generalisations),
+                "redactions": [list(r) for r in outcome.redactions],
             }
         return {
             "status": "fail_closed",

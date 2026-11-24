@@ -9,9 +9,11 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
     select,
@@ -190,6 +192,44 @@ class DocumentRequest(Base):
     status: Mapped[str] = mapped_column(String(16), default="open")  # open | uploaded | declined
     requested_in_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Document(Base):
+    """An uploaded document. The original is stored encrypted with a per-document key that the
+    vault wrapped with the case key; only the handling lawyer (and the pipeline) can open it."""
+
+    __tablename__ = "document"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    checklist_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # uploaded → processing → ready | infected | rejected | blocked_review
+    status: Mapped[str] = mapped_column(String(16), default="uploaded")
+    reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    wrapped_key: Mapped[bytes] = mapped_column(LargeBinary)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checked: Mapped[bool] = mapped_column(Boolean, default=False)  # agent cross-check done
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DocumentPage(Base):
+    """Pseudonymised page text (+ receipt), the only form in which a document reaches the model."""
+
+    __tablename__ = "document_page"
+    __table_args__ = (UniqueConstraint("document_id", "page_no", name="uq_document_page"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey("document.id", ondelete="CASCADE"), index=True
+    )
+    page_no: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(16))  # text_layer | ocr
+    text: Mapped[str | None] = mapped_column(String, nullable=True)
+    receipt: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class SummaryConfirmation(Base):

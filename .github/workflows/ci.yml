@@ -21,6 +21,7 @@ jobs:
         with:
           enable-cache: true  # includes the pinned de_core_news_lg wheel
       - run: uv python install 3.12
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-deu
       - run: uv sync --all-packages --frozen
       - name: Lint
         run: |
@@ -40,6 +41,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv python install 3.12
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-deu
       - run: uv sync --all-packages --frozen
       - run: uv run pytest -m leak -v -s
       - uses: actions/upload-artifact@v4
@@ -96,7 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [api, vault, pseudonymizer, intake-web]
+        service: [api, vault, pseudonymizer, worker, intake-web]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image

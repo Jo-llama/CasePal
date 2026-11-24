@@ -9,6 +9,7 @@ package = false
 
 [tool.uv.workspace]
 members = ["libs/*", "services/*"]
+exclude = ["services/worker"]  # image only: runs casepal-api with procrastinate
 
 [tool.uv.sources]
 casepal-core = { workspace = true }
@@ -16,6 +17,7 @@ casepal-llm = { workspace = true }
 casepal-api = { workspace = true }
 casepal-vault = { workspace = true }
 casepal-pseudonymizer = { workspace = true }
+casepal-docs = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -24,6 +26,8 @@ dev = [
     "casepal-api",
     "casepal-vault",
     "casepal-pseudonymizer",
+    "casepal-docs",
+    "fpdf2>=2.8",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "httpx>=0.27",
@@ -40,7 +44,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PT"]
 ignore = ["RUF001", "RUF002", "RUF003"]  # German text contains umlauts and typographic quotes
 
 [tool.ruff.lint.isort]
-known-first-party = ["casepal_core", "casepal_llm", "casepal_api", "casepal_vault", "casepal_pseudo"]
+known-first-party = ["casepal_core", "casepal_llm", "casepal_api", "casepal_vault", "casepal_pseudo", "casepal_docs"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106"]
@@ -55,6 +59,7 @@ mypy_path = [
     "services/api/src",
     "services/vault/src",
     "services/pseudonymizer/src",
+    "libs/casepal_docs/src",
 ]
 explicit_package_bases = true
 files = [
@@ -63,10 +68,11 @@ files = [
     "services/api/src",
     "services/vault/src",
     "services/pseudonymizer/src",
+    "libs/casepal_docs/src",
 ]
 
 [[tool.mypy.overrides]]
-module = ["presidio_analyzer.*", "spacy.*", "azure.ai.textanalytics.*", "yaml"]
+module = ["presidio_analyzer.*", "spacy.*", "azure.ai.textanalytics.*", "yaml", "pytesseract", "pypdfium2", "pypdfium2.*", "fpdf", "procrastinate", "procrastinate.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

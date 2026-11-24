@@ -40,6 +40,23 @@ export async function intakeApi<T>(
   return (await response.json()) as T;
 }
 
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+export async function uploadDocument<T>(file: File, checklistKey: string | null): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  if (checklistKey) form.append("checklist_key", checklistKey);
+  const response = await fetch("/api/intake/documents", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-CasePal-Intake": "1" }, // the browser sets the multipart Content-Type
+    body: form,
+  });
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as T;
+}
+
 /** POST a chat message and receive the agent's answer as a stream of events. */
 export async function streamIntake(
   path: string,

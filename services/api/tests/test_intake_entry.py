@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-from dataclasses import dataclass
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,62 +14,9 @@ from casepal_api.notify import InMemoryNotifier
 from casepal_core.logging import configure_logging
 from casepal_vault.policy import InMemoryAuditSink
 
-from .conftest import Auth, Clock
+from .conftest import PHONE, Auth, Clock, H, Invite, _login, _start
 
-H = {"X-CasePal-Intake": "1"}
 LAWYER = StaffRole.HANDLING_LAWYER
-PHONE = "+49 151 98765432"
-
-
-@dataclass
-class Invite:
-    case_id: str
-    invitation_id: str
-    link: str
-
-    @property
-    def token(self) -> str:
-        return self.link.split("#", 1)[1]
-
-
-@pytest.fixture
-def invite(client: TestClient, auth: Auth) -> Invite:
-    lawyer = auth("lawyer-1", LAWYER)
-    case_id = client.post("/staff/cases", json={"reference": "2026/0147"}, headers=lawyer).json()[
-        "id"
-    ]
-    for body in (
-        {"entity_type": "PERSON", "role": "MANDANT", "value": "Jolanthe Brückner-Hasselbach"},
-        {"entity_type": "PHONE", "role": "MANDANT", "value": PHONE},
-    ):
-        assert (
-            client.post(
-                f"/staff/cases/{case_id}/participants", json=body, headers=lawyer
-            ).status_code
-            == 201
-        )
-    r = client.post(
-        f"/staff/cases/{case_id}/invitations",
-        json={"recipient": "[PERSON_1]", "channel": "sms", "destination": "[TELEFON_1]"},
-        headers=lawyer,
-    )
-    data = r.json()
-    return Invite(case_id, data["id"], data["link"])
-
-
-def _start(client: TestClient, token: str) -> tuple[int, dict[str, str]]:
-    r = client.post("/intake/start", json={"token": token}, headers=H)
-    return r.status_code, r.json()
-
-
-def _login(client: TestClient, notifier: InMemoryNotifier, invite: Invite) -> None:
-    status, body = _start(client, invite.token)
-    assert status == 200, body
-    code = notifier.sent[-1][2]
-    r = client.post(
-        "/intake/verify", json={"challenge_id": body["challenge_id"], "code": code}, headers=H
-    )
-    assert r.status_code == 200, r.text
 
 
 def test_link_format_and_storage(invite: Invite, app_engine: Engine) -> None:

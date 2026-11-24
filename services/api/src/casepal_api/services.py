@@ -14,6 +14,12 @@ from casepal_api.agent.agent import IntakeAgent
 from casepal_api.agent.template_prompts import register_all
 from casepal_api.auth import DenyAllAuthenticator, DevAuthenticator, StaffAuthenticator
 from casepal_api.db import Base, SqlReviewQueue
+from casepal_api.documents import (
+    DocumentService,
+    ImmediateRunner,
+    InProcessRunner,
+    JobRunner,
+)
 from casepal_api.gate import IntakeGate, PseudonymiserHttpClient, PseudonymiserPort
 from casepal_api.links import LinkService
 from casepal_api.notify import Notifier, OutboxDevNotifier, SmtpDevNotifier
@@ -21,6 +27,10 @@ from casepal_api.settings import ApiSettings
 from casepal_api.templates import TemplateRegistry
 from casepal_core.pii import EntityType, RoleLabel
 from casepal_core.prompts import PromptRegistry
+from casepal_docs.blobstore import AzureBlobStore, BlobStore, InMemoryBlobStore
+from casepal_docs.extract import TesseractOcr
+from casepal_docs.processor import DocumentProcessor
+from casepal_docs.scanner import ClamAVScanner, MalwareScanner, StubScanner
 from casepal_llm import LLMClient, build_llm_client
 from casepal_vault.policy import Principal
 
@@ -61,6 +71,12 @@ class ApiVault(Protocol):
         self, case_id: str, tokens: Sequence[str], principal: Principal
     ) -> dict[str, str]: ...
 
+    def wrap_document_key(self, case_id: str, document_id: str, key: bytes) -> bytes: ...
+
+    def unwrap_document_key(
+        self, case_id: str, document_id: str, wrapped: bytes, principal: Principal
+    ) -> bytes: ...
+
 
 @dataclass
 class Services:
@@ -75,6 +91,8 @@ class Services:
     llm: LLMClient
     gate: IntakeGate
     agent: IntakeAgent
+    documents: DocumentService
+    jobs: JobRunner
 
 
 def wire_intake(
@@ -124,6 +142,8 @@ def build_services(settings: ApiSettings) -> Services:
         settings.pseudonymizer_url, settings.pseudonymizer_token.get_secret_value()
     )
     gate, agent = wire_intake(settings, sessions, vault, pseudonymiser, templates, prompts, llm)
+    blobs = _blob_store(settings)
+    documents = DocumentService(sessions, blobs, vault, build_processor(settings, pseudonymiser))
     return Services(
         settings=settings,
         sessions=sessions,
@@ -136,4 +156,34 @@ def build_services(settings: ApiSettings) -> Services:
         llm=llm,
         gate=gate,
         agent=agent,
+        documents=documents,
+        jobs=build_jobs(settings, documents),
     )
+
+
+def _blob_store(settings: ApiSettings) -> BlobStore:
+    conn = settings.blob_connection_string.get_secret_value()
+    if conn or settings.blob_account_url:
+        store = AzureBlobStore(connection_string=conn, account_url=settings.blob_account_url)
+        if conn:
+            store.ensure_containers()  # Azurite; deployed containers come from Bicep (M9)
+        return store
+    return InMemoryBlobStore()  # ad-hoc runs only
+
+
+def build_processor(settings: ApiSettings, pseudonymiser: PseudonymiserPort) -> DocumentProcessor:
+    scanner: MalwareScanner = (
+        ClamAVScanner(settings.clamav_host) if settings.scanner == "clamav" else StubScanner()
+    )
+    ocr = TesseractOcr() if settings.ocr == "tesseract" else None
+    return DocumentProcessor(scanner, ocr, pseudonymiser.pseudonymise)
+
+
+def build_jobs(settings: ApiSettings, documents: DocumentService) -> JobRunner:
+    if settings.jobs == "immediate":
+        return ImmediateRunner(documents)
+    if settings.jobs == "procrastinate":
+        from casepal_api.jobs import ProcrastinateRunner
+
+        return ProcrastinateRunner(settings)
+    return InProcessRunner(documents)

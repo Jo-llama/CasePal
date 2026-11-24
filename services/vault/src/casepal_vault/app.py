@@ -5,6 +5,7 @@ Local/CI callers authenticate with per-caller bearer tokens. In Azure (M9) this 
 Entra ID tokens of the callers' managed identities; the endpoint allowlist stays the same.
 """
 
+import base64
 import hmac
 from typing import Annotated
 
@@ -55,6 +56,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "draft",
             "tokens",
             "shred",
+            "document_keys",
         }
     ),
 }
@@ -98,6 +100,15 @@ class ContactIn(BaseModel):
 
 class DraftIn(BaseModel):
     text: str = Field(max_length=200_000)
+
+
+class DocKeyIn(BaseModel):
+    key_b64: str = Field(max_length=64)
+
+
+class DocKeyOpenIn(BaseModel):
+    wrapped_b64: str = Field(max_length=256)
+    principal: PrincipalIn
 
 
 class DraftReadIn(BaseModel):
@@ -219,6 +230,28 @@ def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
             return {"value": store.reveal_contact(case_id, body.token, purpose=body.purpose)}
         except RevealDenied:
             raise HTTPException(status_code=403) from None
+
+    @app.post(
+        "/v1/cases/{case_id}/documents/{document_id}/key/wrap",
+        dependencies=[allowed("document_keys")],
+    )
+    def wrap_doc_key(case_id: str, document_id: str, body: DocKeyIn) -> dict[str, str]:
+        wrapped = store.wrap_document_key(case_id, document_id, base64.b64decode(body.key_b64))
+        return {"wrapped_b64": base64.b64encode(wrapped).decode()}
+
+    @app.post(
+        "/v1/cases/{case_id}/documents/{document_id}/key/unwrap",
+        dependencies=[allowed("document_keys")],
+    )
+    def unwrap_doc_key(case_id: str, document_id: str, body: DocKeyOpenIn) -> dict[str, str]:
+        principal = Principal(body.principal.kind, body.principal.subject_id)
+        try:
+            key = store.unwrap_document_key(
+                case_id, document_id, base64.b64decode(body.wrapped_b64), principal
+            )
+        except RevealDenied:
+            raise HTTPException(status_code=403) from None
+        return {"key_b64": base64.b64encode(key).decode()}
 
     @app.put("/v1/cases/{case_id}/drafts/{invitation_id}", dependencies=[allowed("draft")])
     def save_draft(case_id: str, invitation_id: str, body: DraftIn) -> dict[str, str]:

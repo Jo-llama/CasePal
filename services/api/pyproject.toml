@@ -14,6 +14,9 @@ dependencies = [
     "casepal-vault",
     "pyjwt>=2.9",
     "pyyaml>=6.0",
+    "casepal-docs",
+    "python-multipart>=0.0.18",
+    "procrastinate>=3.0",
 ]
 
 [build-system]
