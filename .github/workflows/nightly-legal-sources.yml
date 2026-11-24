@@ -1,0 +1,47 @@
+name: nightly-legal-sources
+
+# ADR-0020: the adapters' unit tests use recorded response shapes. This job checks the live
+# public sources every night (NeuRIS is a test-phase API whose fields may change) and, once the
+# Azure environment exists (M9), runs the SearchIndex contract against Azure AI Search.
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write  # OIDC federation to Azure — no secrets stored
+
+jobs:
+  live-sources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - name: Contract checks against GII, NeuRIS and Open Legal Data (public data only)
+        run: uv run pytest -m live libs/casepal_legal -v
+
+  azure-search-contract:
+    runs-on: ubuntu-latest
+    if: vars.AZURE_SEARCH_ENDPOINT != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - name: SearchIndex contract on a temporary Azure AI Search index
+        env:
+          CASEPAL_TEST_AZURE_SEARCH_ENDPOINT: ${{ vars.AZURE_SEARCH_ENDPOINT }}
+        run: uv run pytest -m azure libs/casepal_legal/tests/test_index_contract.py -v

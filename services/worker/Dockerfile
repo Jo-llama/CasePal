@@ -1,4 +1,5 @@
-# Document worker: procrastinate on Postgres (ADR-0008) with Tesseract OCR (German).
+# Worker: procrastinate on Postgres (ADR-0008). Documents (Tesseract OCR, German) and the
+# nightly legal-source ingestion (ADR-0020).
 # Build from the repository root: docker build -f services/worker/Dockerfile .
 FROM python:3.12-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
@@ -20,4 +21,4 @@ COPY config /app/config
 ENV PATH=/opt/venv/bin:$PATH CASEPAL_PROMPTS_DIR=/app/prompts PYTHONUNBUFFERED=1
 USER casepal
 WORKDIR /app
-CMD ["sh", "-c", "python -m casepal_api.jobs ensure-schema && exec procrastinate --app=casepal_api.jobs.app worker --queues=documents"]
+CMD ["sh", "-c", "python -m casepal_api.jobs ensure-schema && exec procrastinate --app=casepal_api.jobs.app worker --queues=documents,legal"]

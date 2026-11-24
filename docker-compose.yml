@@ -82,6 +82,10 @@ services:
       CASEPAL_JOBS: procrastinate
       CASEPAL_SCANNER: ${CASEPAL_SCANNER:-stub}  # clamav with --profile clamav
       CASEPAL_CLAMAV_HOST: clamav
+      CASEPAL_LEGAL_INDEX: pgvector       # azure when deployed (ADR-0009)
+      CASEPAL_EMBEDDING_DIM: 1536
+      CASEPAL_LEGAL_CACHE_DIR: /home/casepal/legal-cache
+      CASEPAL_OLDP_API_TOKEN: 
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -91,7 +95,7 @@ services:
       interval: 10s
       retries: 5
 
-  worker:  # document processing (procrastinate on Postgres, Tesseract OCR)
+  worker:  # documents (Tesseract OCR) + nightly legal ingestion (procrastinate on Postgres)
     build: { context: ., dockerfile: services/worker/Dockerfile }
     environment: *api-env
     depends_on:

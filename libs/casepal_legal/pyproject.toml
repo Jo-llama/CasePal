@@ -1,0 +1,22 @@
+[project]
+name = "casepal-legal"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+description = "Public legal sources: ingestion adapters (GII, NeuRIS, Open Legal Data, EUR-Lex stub) and the search index."
+dependencies = [
+    "casepal-core",
+    "casepal-llm",
+    "httpx>=0.27",
+    "defusedxml>=0.7",
+    "pyyaml>=6",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.2",
+    "azure-identity>=1.19",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/casepal_legal"]

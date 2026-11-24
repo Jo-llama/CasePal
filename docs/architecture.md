@@ -163,3 +163,19 @@ Known gaps:
 - Defender for Storage quarantine flow and Azure Document Intelligence OCR are wired in M9; locally
   the stub scanner (EICAR) or ClamAV (`--profile clamav`) and Tesseract run.
 - Tesseract is not installed in the development WSL; the OCR test runs in CI and the worker image.
+
+## Status after M6 — legal sources and search index
+
+`libs/casepal_legal`: adapters (Gesetze im Internet, NeuRIS, Open Legal Data, EUR-Lex stub) →
+chunks per § / Absatz and per decision section → embeddings via the LLM wrapper
+(`PublicLegalText`) → `SearchIndex` (pgvector locally, Azure AI Search when deployed, RRF
+hybrid). Nightly ingestion on the worker (queue `legal`); `python -m casepal_legal` for manual
+runs and lookups. Case content can query the index only through `Retriever.search` with a sealed
+query. See ADR-0009 and ADR-0020.
+
+Known gaps:
+- Retrieved chunks must be matched against the case dictionary before they enter an analysis
+  prompt (M7, ADR-0020).
+- Landesrecht, commentary literature and EU law (stub) are not covered; reports must say so.
+- Open Legal Data needs `CASEPAL_OLDP_API_TOKEN` for more than 100 requests per day.
+- The Azure AI Search contract runs only once the Azure environment exists (M9).

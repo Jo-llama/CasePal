@@ -18,8 +18,9 @@ legal advice to the client (RDG).
 | M3 Cases, secure links, OTP, intake entry app | done |
 | M4 Intake agent, Kündigung template, chat, summary | done |
 | M5 Documents: scan, OCR, redaction, cross-check | done |
-| M6 Legal sources and search index | next |
-| M7–M9 | see architecture.md |
+| M6 Legal sources and search index | done |
+| M7 Analysis, citation verification, report | next |
+| M8–M9 | see architecture.md |
 
 ## Local development
 
@@ -52,6 +53,20 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json"   
 # open the returned link; the code arrives in Mailpit (http://localhost:8025)
 ```
 
+### Legal sources (public data)
+
+```bash
+docker compose exec worker python -m casepal_legal ingest --source gii   # ~15 laws, 1-2 min
+docker compose exec worker python -m casepal_legal ingest --source neuris --limit 40
+docker compose exec worker python -m casepal_legal ingest --source oldp --limit 8  # token: CASEPAL_OLDP_API_TOKEN
+docker compose exec worker python -m casepal_legal norm KSchG 4
+docker compose exec worker python -m casepal_legal search "Anhörung des Betriebsrats"
+docker compose exec worker python -m casepal_legal stats
+uv run pytest -m live libs/casepal_legal   # live contract checks (nightly in CI)
+```
+
+The worker also runs the ingestion nightly (`CASEPAL_LEGAL_INGEST_CRON`).
+
 A real Azure OpenAI endpoint is optional: set `CASEPAL_LLM_PROVIDER=azure` and the endpoint and
 deployment names in `.env`, then sign in with `az login` (managed identity / `DefaultAzureCredential`).
 
@@ -63,11 +78,12 @@ libs/casepal_llm      the only place model calls are made; leak interceptor; moc
 services/api          FastAPI: staff API, client links/OTP/sessions, intake gate, review queue
 apps/intake-web       Next.js client intake (link entry, code, chat, summary, confirmation)
 config/templates/     case-type templates (facts, hints, document checklist)
-services/worker       document worker image (procrastinate + Tesseract)
+services/worker       worker image: documents (Tesseract) + nightly legal ingestion
 libs/casepal_docs     storage, malware scan, text/OCR extraction, redaction
+libs/casepal_legal    legal source adapters, ingestion, SearchIndex (pgvector / Azure AI Search)
 services/vault        pseudonym vault: envelope encryption, blind index, reveal, shredding
 services/pseudonymizer  Presidio + de_core_news_lg + German recognisers, Azure PII (+ CI replay)
-config/               generalisation buckets, PII keep-list (config, not code)
+config/               generalisation buckets, PII keep-list, legal sources (config, not code)
 prompts/<locale>/     versioned prompts (the only source of TrustedPrompt)
 tests/architecture    static rules for the LLM boundary
 tests/leak            leak suite and synthetic corpus

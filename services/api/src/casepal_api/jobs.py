@@ -1,6 +1,8 @@
 """Background jobs on Postgres (procrastinate, ADR-0008). Run the worker with:
 
-procrastinate --app=casepal_api.jobs.app worker --queues=documents
+procrastinate --app=casepal_api.jobs.app worker --queues=documents,legal
+
+Legal sources are ingested nightly (cron from $CASEPAL_LEGAL_INGEST_CRON, Europe/Berlin).
 """
 
 from __future__ import annotations
@@ -38,6 +40,23 @@ def _services() -> Services:
 )
 async def process_document(document_id: str) -> None:
     await _services().documents.process(document_id)
+
+
+LEGAL_CRON = os.environ.get("CASEPAL_LEGAL_INGEST_CRON", "17 3 * * *")
+
+
+@app.periodic(cron=LEGAL_CRON, periodic_id="legal_nightly", tzinfo="Europe/Berlin")
+@app.task(
+    name="ingest_legal_sources",
+    queue="legal",
+    queueing_lock="ingest_legal_sources",  # never two runs at once
+    retry=procrastinate.RetryStrategy(max_attempts=2, wait=600),
+)
+async def ingest_legal_sources(timestamp: int) -> None:
+    from casepal_legal.factory import legal_runtime
+
+    async with legal_runtime() as runtime:
+        await runtime.ingest()
 
 
 async def ensure_schema() -> None:

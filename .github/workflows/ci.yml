@@ -30,7 +30,7 @@ jobs:
       - name: Type check
         run: uv run mypy
       - name: Unit, architecture and detector tests
-        run: uv run pytest -m "not leak and not azure"
+        run: uv run pytest -m "not leak and not azure and not live"
 
   leak-suite:
     # Required check. Planted synthetic personal data must never reach the model or the logs.
@@ -93,6 +93,10 @@ jobs:
         working-directory: services/api
         run: |
           uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
+      - name: SearchIndex contract on Postgres + pgvector (ADR-0009)
+        env:
+          CASEPAL_TEST_PG_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/postgres
+        run: uv run pytest -m pg libs/casepal_legal -v
 
   docker:
     runs-on: ubuntu-latest

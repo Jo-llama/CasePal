@@ -17,6 +17,7 @@ dependencies = [
     "casepal-docs",
     "python-multipart>=0.0.18",
     "procrastinate>=3.0",
+    "casepal-legal",
 ]
 
 [build-system]

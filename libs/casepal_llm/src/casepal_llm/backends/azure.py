@@ -29,10 +29,12 @@ class AzureOpenAIBackend:
         api_version: str,
         chat_deployment: str,
         embedding_deployment: str,
+        embedding_dim: int | None = None,
         api_key: str | None = None,
     ) -> None:
         self._chat_deployment = chat_deployment
         self._embedding_deployment = embedding_deployment
+        self._embedding_dim = embedding_dim  # text-embedding-3-*: shortened vectors via dimensions
         if api_key:
             # Local development only; Settings refuses keys in deployed environments.
             self._client = AsyncAzureOpenAI(
@@ -116,7 +118,8 @@ class AzureOpenAIBackend:
         )
 
     async def embed(self, request: WireEmbeddingRequest) -> Sequence[Sequence[float]]:
+        extra: dict[str, Any] = {"dimensions": self._embedding_dim} if self._embedding_dim else {}
         response = await self._client.embeddings.create(
-            model=self._embedding_deployment, input=request.inputs
+            model=self._embedding_deployment, input=request.inputs, **extra
         )
         return [item.embedding for item in response.data]

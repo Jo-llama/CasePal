@@ -49,6 +49,7 @@ SEAL_ALLOWED: dict[str, tuple[str, ...]] = {
         "libs/casepal_core/tests/",
         "libs/casepal_llm/tests/",
         "services/api/tests/",  # simulates pseudonymiser output at the gate
+        "libs/casepal_legal/tests/",  # simulates a pseudonymised retrieval query
         "tests/leak/",
     ),
     "seal_model_output": (
@@ -174,4 +175,32 @@ def test_sealing_only_where_provenance_is_produced(path: Path) -> None:
             and not rel.startswith(SEAL_ALLOWED[node.attr])
         ):
             violations.append(f"{rel}:{node.lineno} uses {node.attr}")
+    assert not violations, "\n".join(violations)
+
+
+LEGAL_BACKENDS = (
+    "casepal_legal.index.memory",
+    "casepal_legal.index.pg",
+    "casepal_legal.index.azure",
+)
+LEGAL_BACKEND_ALLOWED = (
+    "libs/casepal_legal/",
+    "services/api/migrations/",  # creates the legal schema from the versioned statements
+    "tests/leak/",
+)
+
+
+@pytest.mark.parametrize("path", FILES, ids=_rel)
+def test_search_backends_only_inside_casepal_legal(path: Path) -> None:
+    """Everything else queries the legal index through Retriever, which takes sealed queries
+    only, so no raw case text can reach the search service (ADR-0020)."""
+    rel = _rel(path)
+    if rel.startswith(LEGAL_BACKEND_ALLOWED):
+        return
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    violations = [
+        f"{rel}:{line} imports {module}"
+        for module, line in _imports(tree)
+        if any(_matches(module, backend) for backend in LEGAL_BACKENDS)
+    ]
     assert not violations, "\n".join(violations)

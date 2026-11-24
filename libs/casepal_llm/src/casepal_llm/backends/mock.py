@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import math
+import re
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -72,8 +74,22 @@ class ScriptedBackend:
         yield WireChunk(final=self._response(step, request))
 
     async def embed(self, request: WireEmbeddingRequest) -> Sequence[Sequence[float]]:
-        vectors: list[list[float]] = []
-        for text in request.inputs:
-            digest = hashlib.sha256(text.encode()).digest()
-            vectors.append([b / 255.0 for b in digest[: self.embedding_dim]])
-        return vectors
+        return [hashed_embedding(text, self.embedding_dim) for text in request.inputs]
+
+
+_WORD = re.compile(r"\w{3,}", re.UNICODE)
+
+
+def hashed_embedding(text: str, dim: int) -> list[float]:
+    """Deterministic bag-of-words feature hashing, L2-normalised. Texts sharing words are close,
+    so local hybrid search behaves plausibly without a model. Not a semantic embedding."""
+    vector = [0.0] * dim
+    for word in _WORD.findall(text.casefold()):
+        digest = hashlib.blake2b(word[:6].encode(), digest_size=8).digest()
+        slot = int.from_bytes(digest[:4], "big") % dim
+        vector[slot] += 1.0 if digest[4] & 1 else -1.0
+    norm = math.sqrt(sum(x * x for x in vector))
+    if norm == 0:
+        vector[0] = 1.0
+        return vector
+    return [x / norm for x in vector]

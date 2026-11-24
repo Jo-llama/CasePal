@@ -19,11 +19,12 @@ def build_backend(settings: Settings) -> Backend:
             api_version=settings.azure_openai_api_version,
             chat_deployment=settings.azure_openai_chat_deployment,
             embedding_deployment=settings.azure_openai_embedding_deployment,
+            embedding_dim=settings.embedding_dim,
             api_key=key.get_secret_value() if key is not None else None,
         )
     from casepal_llm.backends.mock import ScriptedBackend
 
-    return ScriptedBackend()
+    return ScriptedBackend(embedding_dim=settings.embedding_dim)
 
 
 def build_llm_client(

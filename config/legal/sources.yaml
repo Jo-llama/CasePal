@@ -1,0 +1,52 @@
+# Public legal sources ingested into the search index (ADR-0020). Public law only, no case data.
+# Every source is an adapter behind the same interface; runs are idempotent (content hashes).
+
+gii:  # Gesetze im Internet: XML per law, discovered via gii-toc.xml; chunks per § / Absatz
+  base_url: https://www.gesetze-im-internet.de
+  requests_per_minute: 30
+  laws:
+    - { slug: kschg, area: arbeitsrecht }
+    - slug: bgb
+      area: arbeitsrecht
+      # Only the parts relevant to dismissals: declarations, deadlines, employment contract.
+      sections: ["104-113", "116-144", "164-181", "186-193", "194-218", "241-242", "280-288",
+                 "293-304", "611-630h", "812-822"]
+    - { slug: tzbfg, area: arbeitsrecht }
+    - { slug: betrvg, area: arbeitsrecht }
+    - { slug: arbgg, area: arbeitsrecht }
+    - { slug: sgb_9_2018, area: arbeitsrecht, sections: ["2", "151-152", "168-175", "178"] }
+    - { slug: muschg_2018, area: arbeitsrecht }
+    - { slug: beeg, area: arbeitsrecht }
+    - { slug: pflegezg, area: arbeitsrecht }
+    - { slug: agg, area: arbeitsrecht }
+    - { slug: nachwg, area: arbeitsrecht }
+    - { slug: burlg, area: arbeitsrecht }
+    - { slug: entgfg, area: arbeitsrecht }
+    - { slug: arbzg, area: arbeitsrecht }
+    - { slug: zpo, area: arbeitsrecht, sections: ["222", "233-238", "256", "260", "264"] }
+
+neuris:  # Rechtsinformationen des Bundes (test phase): federal decisions since 2010, ELI lookup
+  base_url: https://testphase.rechtsinformationen.bund.de/v1
+  requests_per_minute: 120  # documented limit: 600/min per IP; we use a fifth
+  date_from: "2010-01-01"
+  rescan_days: 180  # decisions are published with delay; re-list the last months on every run
+  max_documents: 3000
+  queries:
+    - { court: BAG, searchTerm: "Kündigung" }
+    - { court: BAG, searchTerm: "Kündigungsschutz" }
+    - { court: BAG, searchTerm: "Klagefrist" }
+
+oldp:  # Open Legal Data: lower and state labour courts. Database under ODbL v1.0 → attribution.
+  base_url: https://de.openlegaldata.io/api
+  requests_per_minute: 60  # 5,000/h with a token; without a token only 100/day
+  jurisdiction: Arbeitsgerichtsbarkeit
+  exclude_levels: [Bundesgericht]  # federal courts come from NeuRIS
+  skip_source_hosts: [rechtsinformationen.bund.de]
+  date_from: "2010-01-01"
+  max_documents: 1000
+  attribution: >-
+    Quelle: Open Legal Data (de.openlegaldata.io). Die Datenbank ist unter der Open Database
+    License (ODbL) v1.0 lizenziert; Gerichtsentscheidungen sind amtliche Werke (§ 5 UrhG).
+
+eurlex:  # EUR-Lex / Cellar: stub in the MVP (adapter exists, yields nothing, reports itself)
+  enabled: false

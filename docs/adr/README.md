@@ -19,3 +19,4 @@
 - [ADR-0017: Receipts are stored with every text that may go back to the model](0017-persisted-receipts.md)
 - [ADR-0018: Deterministic summary, template-sourced explanations, two tools only](0018-intake-summary-and-tools.md)
 - [ADR-0019: Document pipeline — encryption, scanning, text-only to the model, raster redaction](0019-documents.md)
+- [ADR-0020: Legal sources — adapters, idempotent ingestion, sealed retrieval](0020-legal-sources.md)
