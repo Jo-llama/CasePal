@@ -6,6 +6,7 @@ import re
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -26,7 +27,7 @@ from casepal_core.pii import (
     variants,
 )
 from casepal_vault import crypto
-from casepal_vault.models import CaseKey, RawMessage, VaultEntry, VaultVariant
+from casepal_vault.models import CaseKey, RawDraft, RawMessage, VaultEntry, VaultVariant
 from casepal_vault.policy import (
     REVEAL_KINDS,
     AccessPolicy,
@@ -370,6 +371,66 @@ class VaultStore:
                 return None
             return crypto.decrypt(dek, row.ciphertext, f"{case_id}|msg|{message_id}")
 
+    # ---- contact details for notifications -----------------------------------------------
+
+    def reveal_contact(self, case_id: str, token: str, *, purpose: str) -> str:
+        """The real e-mail address or phone number behind ``token``, for sending a one-time
+        code. Only EMAIL/PHONE entries; always audited (actor: notifier)."""
+        with self._sessions() as s:
+            entry = s.scalar(
+                select(VaultEntry).where(VaultEntry.case_id == case_id, VaultEntry.token == token)
+            )
+            allowed = entry is not None and entry.entity_type in (
+                EntityType.EMAIL.value,
+                EntityType.PHONE.value,
+            )
+            self._audit.record(
+                AuditEvent(
+                    "reveal_contact",
+                    "allowed" if allowed else "denied",
+                    case_id,
+                    "notifier",
+                    purpose,
+                    (token,),
+                )
+            )
+            dek = self._dek(s, case_id, create=False) if allowed else None
+            if entry is None or dek is None:
+                raise RevealDenied("reveal_contact")
+            return crypto.decrypt(dek, entry.ciphertext, f"{case_id}|{entry.token}")
+
+    # ---- drafts -------------------------------------------------------------------------
+
+    def save_draft(self, case_id: str, invitation_id: str, text: str) -> None:
+        with self._sessions.begin() as s:
+            dek = self._require_dek(s, case_id)
+            blob = crypto.encrypt(dek, text, f"{case_id}|draft|{invitation_id}")
+            row = s.get(RawDraft, invitation_id)
+            if row is None:
+                s.add(RawDraft(invitation_id=invitation_id, case_id=case_id, ciphertext=blob))
+            elif row.case_id != case_id:
+                raise RevealDenied("draft_case_mismatch")
+            else:
+                row.ciphertext = blob
+                row.updated_at = datetime.now(UTC)
+
+    def load_draft(self, case_id: str, invitation_id: str, principal: Principal) -> str | None:
+        self._authorise("read_draft", principal, case_id, ())
+        with self._sessions() as s:
+            row = s.get(RawDraft, invitation_id)
+            dek = self._dek(s, case_id, create=False)
+            if row is None or dek is None or row.case_id != case_id:
+                return None
+            return crypto.decrypt(dek, row.ciphertext, f"{case_id}|draft|{invitation_id}")
+
+    def delete_draft(self, case_id: str, invitation_id: str) -> None:
+        with self._sessions.begin() as s:
+            s.execute(
+                delete(RawDraft).where(
+                    RawDraft.case_id == case_id, RawDraft.invitation_id == invitation_id
+                )
+            )
+
     # ---- retention ----------------------------------------------------------------------
 
     def shred_case(self, case_id: str, *, actor: str) -> None:
@@ -378,6 +439,7 @@ class VaultStore:
             s.execute(delete(VaultVariant).where(VaultVariant.case_id == case_id))
             s.execute(delete(VaultEntry).where(VaultEntry.case_id == case_id))
             s.execute(delete(RawMessage).where(RawMessage.case_id == case_id))
+            s.execute(delete(RawDraft).where(RawDraft.case_id == case_id))
             s.execute(delete(CaseKey).where(CaseKey.case_id == case_id))
         self._dek_cache.pop(case_id, None)
         self._audit.record(AuditEvent("shred_case", "allowed", case_id, "service", actor))

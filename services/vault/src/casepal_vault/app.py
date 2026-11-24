@@ -19,7 +19,13 @@ from casepal_core.pii import EntityType, RoleLabel
 from casepal_core.settings import Environment
 from casepal_vault.crypto import AzureKeyVaultKeyProvider, KeyProvider, LocalKeyProvider
 from casepal_vault.models import Base
-from casepal_vault.policy import LogAuditSink, Principal, PrincipalKind, StaticAccessPolicy
+from casepal_vault.policy import (
+    AccessPolicy,
+    LogAuditSink,
+    Principal,
+    PrincipalKind,
+    TrustedCallerPolicy,
+)
 from casepal_vault.store import RevealDenied, VaultStore
 
 _log = get_logger("vault_api")
@@ -39,7 +45,18 @@ class VaultSettings(BaseSettings):
 
 PERMISSIONS: dict[str, frozenset[str]] = {
     "pseudonymizer": frozenset({"match", "resolve"}),
-    "api": frozenset({"register", "reveal", "raw_store", "raw_read", "tokens", "shred"}),
+    "api": frozenset(
+        {
+            "register",
+            "reveal",
+            "reveal_contact",
+            "raw_store",
+            "raw_read",
+            "draft",
+            "tokens",
+            "shred",
+        }
+    ),
 }
 
 
@@ -74,6 +91,19 @@ class RawStoreIn(BaseModel):
     text: str = Field(max_length=200_000)
 
 
+class ContactIn(BaseModel):
+    token: str = Field(max_length=48)
+    purpose: str = Field(pattern=r"^[a-z0-9_:-]{1,64}$")
+
+
+class DraftIn(BaseModel):
+    text: str = Field(max_length=200_000)
+
+
+class DraftReadIn(BaseModel):
+    principal: PrincipalIn
+
+
 class RawReadIn(BaseModel):
     message_id: str
     principal: PrincipalIn
@@ -87,7 +117,7 @@ def _key_provider(settings: VaultSettings) -> KeyProvider:
     return LocalKeyProvider(bytes.fromhex(settings.local_kek.get_secret_value()))
 
 
-def build_store(settings: VaultSettings, policy: StaticAccessPolicy | None = None) -> VaultStore:
+def build_store(settings: VaultSettings, policy: AccessPolicy | None = None) -> VaultStore:
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     if settings.database_url.startswith("sqlite"):
         Base.metadata.create_all(engine)  # tests / ad-hoc; Postgres uses Alembic
@@ -95,7 +125,7 @@ def build_store(settings: VaultSettings, policy: StaticAccessPolicy | None = Non
         sessionmaker(engine, expire_on_commit=False),
         _key_provider(settings),
         bytes.fromhex(settings.blind_master_key.get_secret_value()),
-        policy or StaticAccessPolicy(),  # M8: Entra roles + case assignments
+        policy or TrustedCallerPolicy(),  # M8: verified Entra token + case assignments
         LogAuditSink(),
     )
 
@@ -182,6 +212,34 @@ def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
             return {"text": store.read_raw_message(case_id, body.message_id, principal)}
         except RevealDenied:
             raise HTTPException(status_code=403) from None
+
+    @app.post("/v1/cases/{case_id}/contacts/reveal", dependencies=[allowed("reveal_contact")])
+    def reveal_contact(case_id: str, body: ContactIn) -> dict[str, str]:
+        try:
+            return {"value": store.reveal_contact(case_id, body.token, purpose=body.purpose)}
+        except RevealDenied:
+            raise HTTPException(status_code=403) from None
+
+    @app.put("/v1/cases/{case_id}/drafts/{invitation_id}", dependencies=[allowed("draft")])
+    def save_draft(case_id: str, invitation_id: str, body: DraftIn) -> dict[str, str]:
+        try:
+            store.save_draft(case_id, invitation_id, body.text)
+        except RevealDenied:
+            raise HTTPException(status_code=403) from None
+        return {"status": "saved"}
+
+    @app.post("/v1/cases/{case_id}/drafts/{invitation_id}/read", dependencies=[allowed("draft")])
+    def load_draft(case_id: str, invitation_id: str, body: DraftReadIn) -> dict[str, str | None]:
+        principal = Principal(body.principal.kind, body.principal.subject_id)
+        try:
+            return {"text": store.load_draft(case_id, invitation_id, principal)}
+        except RevealDenied:
+            raise HTTPException(status_code=403) from None
+
+    @app.delete("/v1/cases/{case_id}/drafts/{invitation_id}", dependencies=[allowed("draft")])
+    def delete_draft(case_id: str, invitation_id: str) -> dict[str, str]:
+        store.delete_draft(case_id, invitation_id)
+        return {"status": "deleted"}
 
     @app.delete("/v1/cases/{case_id}", dependencies=[allowed("shred")])
     def shred(case_id: str) -> dict[str, str]:

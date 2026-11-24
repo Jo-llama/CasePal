@@ -47,6 +47,16 @@ class StaticAccessPolicy:
         return False
 
 
+class TrustedCallerPolicy:
+    """Interim (M3-M7): the api authenticates lawyers and client sessions and names the
+    principal; the vault trusts that claim (the endpoint allowlist still limits which caller may
+    ask). M8 replaces this with verification of the user's Entra token / a signed session claim
+    inside the vault, plus case assignments."""
+
+    def can_reveal(self, principal: Principal, case_id: str) -> bool:
+        return principal.kind in REVEAL_KINDS
+
+
 @dataclass(frozen=True, slots=True)
 class AuditEvent:
     action: str  # reveal | read_raw_message | shred_case

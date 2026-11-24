@@ -150,6 +150,36 @@ def _needles(value: str) -> list[tuple[str, bool]]:
     return needles
 
 
+_GENERATED_LOG_KEYS = {"timestamp", "request_id", "duration_ms", "template_hash"}
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{32}$")
+
+
+def log_content(jsonl: str) -> str:
+    """The parts of JSON-lines logs that could carry data, for leak checks.
+
+    Drops machine-generated values (timestamps, request IDs, durations, UUIDs): with separators
+    stripped, a timestamp like ``13:21:07.9`` would otherwise "contain" a planted postcode 21079.
+    Unparseable lines are kept whole.
+    """
+    import json
+
+    kept: list[str] = []
+    for line in jsonl.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            kept.append(line)
+            continue
+        if not isinstance(record, dict):
+            kept.append(line)
+            continue
+        for key, value in record.items():
+            if key in _GENERATED_LOG_KEYS or (isinstance(value, str) and _UUID.match(value)):
+                continue
+            kept.append(f"{key}={value}")
+    return "\n".join(kept)
+
+
 def find_leaks(recorded: Iterable[tuple[str, str]], planted: Iterable[str]) -> list[Leak]:
     planted_list = [p for p in planted if p.strip()]
     prepared = [(p, _needles(p)) for p in planted_list]

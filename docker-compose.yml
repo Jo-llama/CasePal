@@ -1,5 +1,5 @@
 # Local development stack. Synthetic data only.
-# M3 adds: web apps. M5 adds: clamav.
+# M5 adds: clamav. M8 adds: staff-web.
 name: casepal
 
 x-local-secrets: &local-secrets
@@ -70,6 +70,11 @@ services:
       CASEPAL_PSEUDONYMIZER_TOKEN: ${CASEPAL_PSEUDO_TOKEN_API}
       CASEPAL_VAULT_URL: http://vault:8000
       CASEPAL_VAULT_TOKEN: ${CASEPAL_VAULT_TOKEN_API}
+      CASEPAL_DEV_AUTH_KEY: ${CASEPAL_DEV_AUTH_KEY:?set in .env}
+      CASEPAL_OTP_KEY: ${CASEPAL_OTP_KEY:-}
+      CASEPAL_INTAKE_BASE_URL: http://localhost:3000
+      CASEPAL_COOKIE_SECURE: "false"  # local http only; refused when deployed
+      CASEPAL_SMTP_HOST: mailpit
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -78,6 +83,14 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 10s
       retries: 5
+
+  intake-web:
+    build:
+      context: .
+      dockerfile: apps/intake-web/Dockerfile
+      args: { CASEPAL_API_URL: "http://api:8000" }
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
 
 volumes:
   pgdata:

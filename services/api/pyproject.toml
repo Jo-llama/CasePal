@@ -12,6 +12,8 @@ dependencies = [
     "alembic>=1.14",
     "psycopg[binary]>=3.2",
     "casepal-vault",
+    "pyjwt>=2.9",
+    "pyyaml>=6.0",
 ]
 
 [build-system]

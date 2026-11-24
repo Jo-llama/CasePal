@@ -1,0 +1,9 @@
+# Case-type template (config, not code). M4 adds required facts, follow-up hints and the
+# document checklist.
+id: kuendigung
+version: 1
+area_of_law: arbeitsrecht
+title:
+  de: "Arbeitsrecht – Kündigung"
+  en: "Employment law – dismissal"
+  pl: "Prawo pracy – wypowiedzenie"

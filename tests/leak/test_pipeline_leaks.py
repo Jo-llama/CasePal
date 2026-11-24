@@ -27,7 +27,7 @@ from casepal_core.pii import Accepted, EntityType, FailClosed, RoleLabel
 from casepal_core.prompts import PromptRegistry
 from casepal_core.sealed import ReceiptKey
 from casepal_llm import ChatRequest, LLMClient, Role, message
-from casepal_llm.interceptor import RecordingBackend, find_leaks
+from casepal_llm.interceptor import RecordingBackend, find_leaks, log_content
 from casepal_pseudo.config import load_generalisation, load_keep_policy
 from casepal_pseudo.detectors.azure_language import AzureReplayDetector
 from casepal_pseudo.detectors.base import Detector
@@ -163,7 +163,7 @@ async def test_corpus_does_not_leak(
 
     planted = planted_values()
     recording.assert_no_leaks(planted)  # nothing planted reached the model
-    assert find_leaks([("logs", log_stream.getvalue())], planted) == []  # nor the logs
+    assert find_leaks([("logs", log_content(log_stream.getvalue()))], planted) == []  # nor logs
     if not structured:  # consistency also without structured capture
         assert "[PERSON_2]" in results["m01"]["text"]  # "Herr Ommerborn"
         assert "[PERSON_2]" in results["m11"]["text"]  # "Detlef Ommerborn"

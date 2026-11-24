@@ -18,6 +18,8 @@ Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code
 
 ## Commands (run inside WSL: `wsl.exe -e bash -lc 'cd ~/code/Jo-llama/CasePal && …'`)
 - `uv sync --all-packages`
+- Web: Node lives in `~/.local/node/bin` inside WSL; `pnpm install`, `pnpm lint|typecheck|test|build`
+- Next.js 16: read `apps/intake-web/node_modules/next/dist/docs/` before using unfamiliar APIs
 - `uv run pytest` / `uv run pytest -m leak` / `uv run pytest -m "not slow"`
 - Leak report (synthetic data only): `.data/leak-report.json` after a leak run
 - `uv run ruff check . && uv run ruff format --check . && uv run mypy`

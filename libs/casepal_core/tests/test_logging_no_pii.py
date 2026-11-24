@@ -58,9 +58,9 @@ def test_planted_values_never_logged(log_output: io.StringIO, planted: list[str]
 
     output = log_output.getvalue()
     assert output, "expected log output"
-    from casepal_llm.interceptor import find_leaks
+    from casepal_llm.interceptor import find_leaks, log_content
 
-    assert find_leaks([("log", output)], planted) == []
+    assert find_leaks([("log", log_content(output))], planted) == []
     lines = _lines(log_output)
     assert any(line.get("error_type") == "valueerror" for line in lines)
     assert any("frames" in line for line in lines)

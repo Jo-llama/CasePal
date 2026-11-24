@@ -1,4 +1,4 @@
-"""casepal API (FastAPI). M1: health endpoint, PII-safe access log, generic error handling."""
+"""casepal API (FastAPI): staff API, client intake entry, PII-safe access log."""
 
 from __future__ import annotations
 
@@ -10,24 +10,38 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.routing import Match
 
+from casepal_api.routes import intake, staff
+from casepal_api.services import Services, build_services
+from casepal_api.settings import ApiSettings
 from casepal_core.logging import configure_logging, get_logger
-from casepal_core.settings import Settings
 from casepal_llm import build_llm_client
 
 _log = get_logger("api")
 
+_SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+}
+
 
 def _route_template(request: Request) -> str:
     """The route *template* (``/i/{token}``), never the concrete path, which can hold secrets."""
+    matched = request.scope.get("route")  # set by FastAPI once a route was selected
+    if matched is not None and isinstance(getattr(matched, "path", None), str):
+        return str(matched.path)
     for route in request.app.router.routes:
+        if not isinstance(getattr(route, "path", None), str):
+            continue  # included routers are wrappers without a single path
         match, _ = route.matches(request.scope)
         if match is Match.FULL:
-            return str(getattr(route, "path", "unmatched"))
+            return str(route.path)
     return "/unmatched"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = settings or Settings()
+def create_app(settings: ApiSettings | None = None, services: Services | None = None) -> FastAPI:
+    settings = settings or ApiSettings()
     configure_logging()
     app = FastAPI(
         title="casepal",
@@ -37,6 +51,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.llm = build_llm_client(settings)
+    app.state.services = services or build_services(settings)
+    app.include_router(staff.router)
+    app.include_router(intake.router)
 
     @app.middleware("http")
     async def access_log(
@@ -49,6 +66,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             status_code = response.status_code
             response.headers["X-Request-ID"] = request_id
+            for name, value in _SECURITY_HEADERS.items():
+                response.headers.setdefault(name, value)
             return response
         finally:
             _log.info(

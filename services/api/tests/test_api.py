@@ -7,14 +7,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from casepal_api.main import create_app
 from casepal_core.logging import configure_logging
-from casepal_core.settings import Settings
 
-
-@pytest.fixture
-def app() -> FastAPI:
-    return create_app(Settings(_env_file=None))  # type: ignore[call-arg]
+# The ``app`` fixture comes from conftest.py (in-process services, no network).
 
 
 @pytest.fixture

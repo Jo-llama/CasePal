@@ -114,3 +114,23 @@ is tested by making the replay detector report itself unavailable.
 - **Over-pseudonymisation** is preferred to leaks: a surname that is also a common noun ("Koch")
   is replaced everywhere in that case once registered. Measured via the leak report.
 - **The gate is not yet exposed** through an HTTP endpoint; that happens with the intake chat (M4).
+
+## Status after M3 — client entry and known gaps
+
+Flow: the handling lawyer creates a case (`POST /staff/cases`), captures participants and
+identifiers (real values go to the vault, the app DB keeps token/type/role), and creates a link
+(`POST /staff/cases/{id}/invitations`). The API returns the link **once**; the lawyer sends it.
+The link carries a 256-bit token in the URL **fragment** (`/i#…`), so it never reaches server logs
+or Referer headers; the page reads it once and removes it from the address bar. The one-time code
+goes through the second channel to the contact stored in the vault (contact reveal, audited).
+
+- **Staff authentication** uses signed dev tokens with Entra-shaped claims (`oid`, `roles`);
+  Entra ID OIDC replaces the authenticator in M8. Without a dev key, all staff requests fail.
+- **Lawyer UI**: none yet (API only); the staff panel is M8.
+- **SMS/e-mail delivery**: Mailpit or a file outbox locally; Azure Communication Services in M9.
+- **IP-level rate limiting** is left to Front Door WAF (M9); per-invitation limits and lockout are
+  enforced in the API.
+- **Staff and intake routes share one API service.** Front Door must route only `/intake/*` from
+  the public intake hostname (M9).
+- **CSP** still allows inline scripts (Next.js); a nonce-based CSP comes with M9 hardening.
+- **Vault trusts the API's principal claim** (`TrustedCallerPolicy`) until M8.

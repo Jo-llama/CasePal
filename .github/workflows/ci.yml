@@ -48,6 +48,21 @@ jobs:
           name: leak-report
           path: .data/leak-report.json  # synthetic corpus only
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
   migrations:
     runs-on: ubuntu-latest
     services:
@@ -81,11 +96,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [api, vault, pseudonymizer]
+        service: [api, vault, pseudonymizer, intake-web]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image
-        run: docker build -f services/${{ matrix.service }}/Dockerfile -t casepal-${{ matrix.service }}:ci .
+        run: |
+          dir=services/${{ matrix.service }}; [ -d "$dir" ] || dir=apps/${{ matrix.service }}
+          docker build -f "$dir/Dockerfile" -t casepal-${{ matrix.service }}:ci .
       - name: Smoke test api
         if: matrix.service == 'api'
         run: |

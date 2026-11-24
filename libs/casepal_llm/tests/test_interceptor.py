@@ -55,3 +55,17 @@ def test_corpus_pseudonymised_message_is_clean(
     corpus: dict[str, object], planted: list[str]
 ) -> None:
     assert _leaks(str(corpus["pseudonymised_message"]), planted) == []
+
+
+def test_log_content_ignores_generated_fields_only() -> None:
+    from casepal_llm.interceptor import log_content
+
+    line = (
+        '{"event": "x", "timestamp": "2026-11-24T13:21:07.912Z", '
+        '"request_id": "fa80081052204ff88d4dafbccba4ff95", '
+        '"case_id": "4cc5af28-c53d-473f-95bf-485f7f00f9a5", "status": "Ommerborn"}'
+    )
+    content = log_content(line)
+    assert _leaks(content, ["21079"]) == []  # the timestamp would match without filtering
+    assert _leaks(content, ["Detlef Ommerborn"]) == ["Detlef Ommerborn"]  # data fields are kept
+    assert _leaks(log_content("not json 21079"), ["21079"]) == ["21079"]

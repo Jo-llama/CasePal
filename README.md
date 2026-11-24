@@ -15,8 +15,9 @@ legal advice to the client (RDG).
 | M0 Plan, ADRs | done |
 | M1 Skeleton, compose, CI, LLM wrapper + leak interceptor | done |
 | M2 Pseudonymiser, vault, fail-closed, leak suite v1 | done |
-| M3 Cases, secure links, OTP | next |
-| M4–M9 | see architecture.md |
+| M3 Cases, secure links, OTP, intake entry app | done |
+| M4 Intake agent, Kündigung template, chat | next |
+| M5–M9 | see architecture.md |
 
 ## Local development
 
@@ -30,8 +31,23 @@ uv run pytest -m leak           # leak suite only (loads de_core_news_lg, ~10 s)
 uv run pytest -m "not slow"     # fast tests without the spaCy model
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 
-docker compose up --build       # postgres, azurite, mailpit, vault, pseudonymizer, api (mock LLM)
+docker compose up --build       # + intake-web on http://localhost:3000, Mailpit on :8025
 curl http://localhost:8000/healthz
+
+# Web (Node 22 + pnpm)
+pnpm install && pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+### Trying the client entry locally
+
+```bash
+TOKEN=$(uv run python -m casepal_api.devtoken --oid lawyer-1 --role HandlingLawyer)
+# create a case, add the client and a contact, create the link (synthetic data only)
+curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json"   -d '{"reference":"2026/0001"}' localhost:8000/staff/cases
+# POST /staff/cases/{id}/participants  {"entity_type":"PERSON","role":"MANDANT","value":"…"}
+# POST /staff/cases/{id}/participants  {"entity_type":"EMAIL","role":"MANDANT","value":"…"}
+# POST /staff/cases/{id}/invitations   {"recipient":"[PERSON_1]","channel":"email","destination":"[EMAIL_1]"}
+# open the returned link; the code arrives in Mailpit (http://localhost:8025)
 ```
 
 A real Azure OpenAI endpoint is optional: set `CASEPAL_LLM_PROVIDER=azure` and the endpoint and
@@ -42,7 +58,8 @@ deployment names in `.env`, then sign in with `az login` (managed identity / `De
 ```
 libs/casepal_core     settings, sealed text types, prompt registry, PII-safe logging
 libs/casepal_llm      the only place model calls are made; leak interceptor; mock backend
-services/api          FastAPI service; intake gate + review queue
+services/api          FastAPI: staff API, client links/OTP/sessions, intake gate, review queue
+apps/intake-web       Next.js client intake (link entry, code, draft)
 services/vault        pseudonym vault: envelope encryption, blind index, reveal, shredding
 services/pseudonymizer  Presidio + de_core_news_lg + German recognisers, Azure PII (+ CI replay)
 config/               generalisation buckets, PII keep-list (config, not code)

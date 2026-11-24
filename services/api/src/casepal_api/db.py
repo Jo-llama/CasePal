@@ -1,4 +1,4 @@
-"""App database (pseudonymised data only). M2: review queue. Cases, messages etc. follow in M3."""
+"""App database: pseudonymised data only. Real values live in the vault (ADR-0004)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,15 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, String, select
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    select,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from casepal_core.pii import Finding
@@ -17,14 +25,123 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _uuid() -> str:
+    return str(uuid.uuid4())
+
+
 class Base(DeclarativeBase):
     pass
+
+
+class StaffUser(Base):
+    __tablename__ = "staff_user"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    entra_oid: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Case(Base):
+    __tablename__ = "case"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    # The firm's own file number. Restricted to [A-Za-z0-9/._-] so it cannot hold a name.
+    reference: Mapped[str] = mapped_column(String(32))
+    template_id: Mapped[str] = mapped_column(String(64))
+    template_version: Mapped[int] = mapped_column(Integer)
+    locale: Mapped[str] = mapped_column(String(5), default="de")
+    # draft → invited → intake → submitted → analysing → report_ready → closed → purged
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    created_by: Mapped[str] = mapped_column(ForeignKey("staff_user.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CaseAssignment(Base):
+    """Who works on a case. A handover closes one row (valid_to) and opens another."""
+
+    __tablename__ = "case_assignment"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    staff_user_id: Mapped[str] = mapped_column(ForeignKey("staff_user.id"))
+    role: Mapped[str] = mapped_column(String(16))  # handling_lawyer | assistant
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Pseudonym(Base):
+    """Token, type and role of a participant or identifier. Never the real value."""
+
+    __tablename__ = "pseudonym"
+    __table_args__ = (UniqueConstraint("case_id", "token", name="uq_pseudonym_case_token"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    token: Mapped[str] = mapped_column(String(48))
+    entity_type: Mapped[str] = mapped_column(String(32))
+    role_label: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin: Mapped[str] = mapped_column(String(16))  # structured | detected
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ClientInvitation(Base):
+    __tablename__ = "client_invitation"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    recipient_token: Mapped[str] = mapped_column(String(48))  # e.g. [PERSON_1]
+    otp_channel: Mapped[str] = mapped_column(String(8))  # sms | email
+    otp_destination_token: Mapped[str] = mapped_column(String(48))  # [TELEFON_1] / [EMAIL_1]
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 of the link token
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(ForeignKey("staff_user.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    otp_window_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    otp_sends_in_window: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class OtpChallenge(Base):
+    __tablename__ = "otp_challenge"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    invitation_id: Mapped[str] = mapped_column(
+        ForeignKey("client_invitation.id", ondelete="CASCADE"), index=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64))  # HMAC(otp_key, id|code)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ClientSession(Base):
+    __tablename__ = "client_session"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    session_hash: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 of the cookie
+    invitation_id: Mapped[str] = mapped_column(
+        ForeignKey("client_invitation.id", ondelete="CASCADE"), index=True
+    )
+    case_id: Mapped[str] = mapped_column(String(36), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReviewItem(Base):
     __tablename__ = "review_item"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     case_id: Mapped[str] = mapped_column(String(64), index=True)
     item_type: Mapped[str] = mapped_column(String(16))  # message | document
     item_id: Mapped[str] = mapped_column(String(64))
