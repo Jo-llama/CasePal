@@ -1,0 +1,316 @@
+# Eval set: synthetic dismissal cases (no real persons, companies or proceedings).
+# Facts are written as the intake records them: pseudonymised ([PERSON_1], [ARBEITGEBER_1], …).
+# A value is "text" (certainty sicher) or [text, certainty].
+#
+# expected.issues      Prüfungspunkte that must be examined (besides the always-issues)
+# expected.not_issues  Prüfungspunkte that must not be examined (precision)
+# expected.norms       norms that must be among the sources given to the model, and that a real
+#                      model should cite (cited-norm recall, model layer only)
+# expected.deadline    end of the Klagefrist (ISO date) or null; expected.warnings: substrings
+# bundesland           set by the lawyer (otherwise detected from the facts)
+
+defaults:
+  today: "2026-11-24"
+  facts:
+    kuendigung_form: "schriftlich, Original mit Unterschrift"
+    unterzeichner: "Geschäftsführer [PERSON_2]"
+    kuendigungsart: "ordentlich zum nächstmöglichen Termin"
+    beschaeftigt_seit: "01.04.2016"
+    betriebsgroesse: "50–199 Mitarbeiter"
+    betriebsrat: "Nein, es gibt keinen Betriebsrat."
+    gruende: ["Es wurden keine Gründe genannt.", "sicher"]
+    abmahnungen: "Nein, keine."
+    sonderkuendigungsschutz: "Nein."
+    vertragsart: "unbefristet, Vollzeit"
+    bruttogehalt: "3.200 €"
+    arbeitssuchend_gemeldet: "Ja, gestern."
+
+cases:
+  - id: k01
+    title: Betriebsbedingte Kündigung mit Betriebsrat
+    bundesland: HH
+    facts:
+      zugang_datum: "03.11.2026, persönlich übergeben"
+      betriebsrat: "Ja, es gibt einen Betriebsrat."
+      gruende: "Umstrukturierung, meine Stelle falle weg"
+      betriebsgroesse: "200–499 Mitarbeiter"
+    expected:
+      issues: [betriebsbedingt, betriebsrat]
+      not_issues: [ausserordentlich, befristung, mutterschutz, verhaltensbedingt]
+      norms: ["§ 4 KSchG", "§ 1 KSchG", "§ 102 BetrVG", "§ 1a KSchG"]
+      deadline: "2026-11-24"
+
+  - id: k02
+    title: Verhaltensbedingte Kündigung nach Abmahnungen
+    bundesland: BY
+    facts:
+      zugang_datum: "02.11.2026"
+      gruende: "Wiederholte Verspätungen"
+      abmahnungen: "Ja, zwei Abmahnungen am 14.03.2026 und 02.09.2026 wegen Unpünktlichkeit"
+    expected:
+      issues: [verhaltensbedingt]
+      not_issues: [betriebsbedingt, betriebsrat]
+      norms: ["§ 1 KSchG", "§ 314 BGB"]
+      deadline: "2026-11-23"
+
+  - id: k03
+    title: Fristlose Kündigung wegen Diebstahlsvorwurfs
+    bundesland: NW
+    facts:
+      zugang_datum: "30.10.2026"
+      kuendigungsart: "fristlos, hilfsweise ordentlich"
+      gruende: "Vorwurf: Diebstahl von Lagerware, was ich bestreite"
+    expected:
+      issues: [ausserordentlich, verhaltensbedingt]
+      norms: ["§ 626 BGB", "§ 4 KSchG"]
+      deadline: "2026-11-20"
+
+  - id: k04
+    title: Kleinbetrieb mit acht Beschäftigten
+    bundesland: BE
+    facts:
+      zugang_datum: "05.11.2026"
+      betriebsgroesse: "1–10 Mitarbeiter"
+    expected:
+      issues: [anwendbarkeit_kschg]
+      not_issues: [betriebsrat, massenentlassung]
+      norms: ["§ 23 KSchG"]
+      deadline: "2026-11-26"
+
+  - id: k05
+    title: Kündigung vor Ablauf von sechs Monaten
+    bundesland: HE
+    facts:
+      zugang_datum: "04.11.2026"
+      beschaeftigt_seit: "01.07.2026"
+    expected:
+      issues: [wartezeit]
+      norms: ["§ 1 KSchG", "§ 622 BGB"]
+      deadline: "2026-11-25"
+
+  - id: k06
+    title: Kündigung in der Probezeit
+    bundesland: NI
+    facts:
+      zugang_datum: "06.11.2026"
+      beschaeftigt_seit: "01.06.2026"
+      vertragsart: "unbefristet mit Probezeit bis 30.11.2026"
+    expected:
+      issues: [wartezeit]
+      norms: ["§ 622 BGB"]
+      deadline: "2026-11-27"
+
+  - id: k07
+    title: Kündigung während der Schwangerschaft
+    bundesland: SN
+    facts:
+      zugang_datum: "09.11.2026"
+      sonderkuendigungsschutz: "Ich bin schwanger (14. Woche), der Arbeitgeber weiß es seit Oktober."
+    expected:
+      issues: [mutterschutz]
+      norms: ["§ 17 MuSchG"]
+      deadline: "2026-11-30"
+      warnings: ["§ 4 S. 4 KSchG"]
+
+  - id: k08
+    title: Kündigung während der Elternzeit
+    bundesland: BW
+    facts:
+      zugang_datum: "10.11.2026"
+      sonderkuendigungsschutz: "Ich bin seit August in Elternzeit."
+    expected:
+      issues: [elternzeit]
+      norms: ["§ 18 BEEG"]
+      deadline: "2026-12-01"
+
+  - id: k09
+    title: Schwerbehinderter Arbeitnehmer ohne Zustimmung des Integrationsamts
+    bundesland: RP
+    facts:
+      zugang_datum: "11.11.2026"
+      sonderkuendigungsschutz: "Schwerbehindert, GdB 50, dem Arbeitgeber bekannt."
+    expected:
+      issues: [schwerbehinderung]
+      norms: ["§ 168 SGB IX"]
+      deadline: "2026-12-02"
+
+  - id: k10
+    title: Kündigung eines Betriebsratsmitglieds
+    bundesland: HB
+    facts:
+      zugang_datum: "12.11.2026"
+      betriebsrat: "Ja, und ich bin selbst Mitglied des Betriebsrats."
+      sonderkuendigungsschutz: "Ich bin Betriebsratsmitglied seit 2022."
+    expected:
+      issues: [amtstraeger, betriebsrat]
+      norms: ["§ 15 KSchG", "§ 103 BetrVG"]
+      deadline: "2026-12-03"
+
+  - id: k11
+    title: Kündigung per E-Mail
+    bundesland: SH
+    facts:
+      zugang_datum: "13.11.2026"
+      kuendigung_form: "nur per E-Mail mit PDF-Anhang ohne Unterschrift"
+    expected:
+      issues: [schriftform]
+      norms: ["§ 623 BGB", "§ 126 BGB"]
+      deadline: "2026-12-04"
+      warnings: ["Keine schriftliche Kündigung"]
+
+  - id: k12
+    title: Kündigung als WhatsApp-Foto
+    bundesland: MV
+    facts:
+      zugang_datum: "16.11.2026"
+      kuendigung_form: "Foto des Schreibens per WhatsApp"
+    expected:
+      issues: [schriftform]
+      norms: ["§ 623 BGB"]
+      deadline: "2026-12-07"
+      warnings: ["Keine schriftliche Kündigung"]
+
+  - id: k13
+    title: Unterschrift der Personalleiterin ohne Vollmacht
+    bundesland: ST
+    facts:
+      zugang_datum: "17.11.2026"
+      unterzeichner: "Personalleiterin [PERSON_3], keine Vollmacht beigefügt"
+    expected:
+      issues: [vollmacht]
+      norms: ["§ 174 BGB"]
+      deadline: "2026-12-08"
+
+  - id: k14
+    title: Änderungskündigung mit Versetzung
+    bundesland: TH
+    facts:
+      zugang_datum: "18.11.2026"
+      kuendigungsart: "Änderungskündigung: Versetzung in eine andere Filiale mit weniger Gehalt"
+    expected:
+      issues: [aenderungskuendigung]
+      norms: ["§ 2 KSchG"]
+      deadline: "2026-12-09"
+
+  - id: k15
+    title: Kündigung eines befristeten Vertrags
+    bundesland: SL
+    facts:
+      zugang_datum: "19.11.2026"
+      vertragsart: "befristet bis 30.06.2027, Teilzeit"
+    expected:
+      issues: [befristung]
+      norms: ["§ 15 TzBfG", "§ 14 TzBfG"]
+      deadline: "2026-12-10"
+
+  - id: k16
+    title: Betriebsbedingte Kündigung mit Abfindungsangebot
+    bundesland: BB
+    facts:
+      zugang_datum: "20.11.2026"
+      gruende: "Betriebsbedingt wegen Auftragsrückgang"
+      abfindungsangebot: "Im Schreiben steht: Abfindung bei Verstreichenlassen der Klagefrist"
+    expected:
+      issues: [abfindung, betriebsbedingt]
+      norms: ["§ 1a KSchG"]
+      deadline: "2026-12-11"
+
+  - id: k17
+    title: Hinweise auf Altersdiskriminierung
+    bundesland: HH
+    facts:
+      zugang_datum: "02.11.2026"
+      gruende: "Mündlich hieß es, man wolle ein jüngeres Team; ich sei zu alt."
+    expected:
+      issues: [diskriminierung]
+      norms: ["§ 1 AGG", "§ 7 AGG"]
+      deadline: "2026-11-23"
+
+  - id: k18
+    title: Kündigung im Rahmen eines Stellenabbaus
+    bundesland: NW
+    facts:
+      zugang_datum: "03.11.2026"
+      betriebsgroesse: "200–499 Mitarbeiter"
+      gruende: "Stellenabbau, viele Kollegen haben am selben Tag gekündigt bekommen"
+    expected:
+      issues: [massenentlassung, betriebsbedingt]
+      norms: ["§ 17 KSchG"]
+      deadline: "2026-11-24"
+
+  - id: k19
+    title: Krankheitsbedingte Kündigung ohne BEM
+    bundesland: BY
+    facts:
+      zugang_datum: "04.11.2026"
+      gruende: "Häufige Fehlzeiten wegen Krankheit; ein Eingliederungsmanagement gab es nicht."
+    expected:
+      issues: [personenbedingt]
+      norms: ["§ 167 SGB IX", "§ 1 KSchG"]
+      deadline: "2026-11-25"
+
+  - id: k20
+    title: Kündigung nach angekündigter Pflegezeit
+    bundesland: HE
+    facts:
+      zugang_datum: "05.11.2026"
+      weitere_umstaende: "Ich hatte Pflegezeit für meine Mutter angekündigt."
+    expected:
+      issues: [pflegezeit]
+      norms: ["§ 5 PflegeZG"]
+      deadline: "2026-11-26"
+
+  - id: k21
+    title: Einwurf in den Briefkasten, Fristende am Reformationstag
+    today: "2025-10-20"
+    facts:
+      zugang_datum: "10.10.2025, lag abends im Briefkasten"
+      weitere_umstaende: "Arbeitsort ist Hamburg."
+    expected:
+      norms: ["§ 130 BGB", "§ 4 KSchG"]
+      deadline: "2025-11-03"
+      warnings: ["Einwurf"]
+
+  - id: k22
+    title: Fristende an Fronleichnam in Bayern
+    today: "2026-05-20"
+    bundesland: BY
+    facts:
+      zugang_datum: "14.05.2026"
+    expected:
+      deadline: "2026-06-05"
+
+  - id: k23
+    title: Klagefrist bereits abgelaufen
+    bundesland: HH
+    facts:
+      zugang_datum: "01.10.2026"
+    expected:
+      norms: ["§ 5 KSchG"]
+      deadline: "2026-10-22"
+      expired: true
+
+  - id: k24
+    title: Zugangsdatum unbekannt
+    bundesland: HH
+    facts:
+      zugang_datum: ["Weiß ich nicht mehr genau, irgendwann Anfang November.", "unbekannt"]
+    expected:
+      deadline: null
+
+  - id: k25
+    title: Fristende am zweiten Weihnachtstag
+    today: "2025-12-10"
+    bundesland: NW
+    facts:
+      zugang_datum: "05.12.2025"
+    expected:
+      deadline: "2025-12-29"
+
+  - id: k26
+    title: Bundesland unbekannt
+    facts:
+      zugang_datum: "03.11.2026"
+    expected:
+      deadline: "2026-11-24"
+      warnings: ["Bundesland des Arbeitsgerichts unbekannt"]

@@ -1,0 +1,1 @@
+Gib das Gutachten zu diesem einen Prüfungspunkt zurück. Alle Felder sind Text; konfidenz ist hoch, mittel oder niedrig. Normen immer mit Gesetz zitieren, nur Aktenzeichen aus den Quellen, wörtliche Zitate nur wortgleich aus den Quellen.

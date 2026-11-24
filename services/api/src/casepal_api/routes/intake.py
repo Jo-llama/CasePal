@@ -449,6 +449,8 @@ async def correct_fact(
         ):
             old.superseded_by = fact.id
         fact_id = fact.id
+    if svc.deadlines is not None and key == "zugang_datum":
+        await asyncio.to_thread(svc.deadlines.check, session.case_id)
     return {"status": "corrected", "id": fact_id}
 
 
@@ -458,7 +460,9 @@ class ConfirmIn(BaseModel):
 
 
 @router.post("/confirm")
-def confirm(body: ConfirmIn, request: Request, response: Response, svc: Svc) -> dict[str, str]:
+async def confirm(
+    body: ConfirmIn, request: Request, response: Response, svc: Svc
+) -> dict[str, str]:
     """The client confirms exactly the summary they saw (fact ids must match the current state),
     then the intake is submitted once; the link and all sessions stop working."""
     try:
@@ -484,4 +488,11 @@ def confirm(body: ConfirmIn, request: Request, response: Response, svc: Svc) -> 
     except IntakeError as exc:
         raise _error(exc) from None
     response.delete_cookie(cookie_name(svc), path="/")
+    # brief §1: after confirmation the analysis report is prepared for the lawyer
+    if svc.analysis is not None and svc.analysis_jobs is not None:
+        report_id = svc.analysis.create(session.case_id, "confirmation")
+        try:
+            await svc.analysis_jobs.enqueue(report_id)
+        except Exception:  # the submission stands; the lawyer can start the analysis again
+            _log.exception("report.enqueue_failed", case_id=session.case_id, report_id=report_id)
     return {"status": "submitted"}

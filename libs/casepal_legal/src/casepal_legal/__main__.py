@@ -5,6 +5,7 @@ python -m casepal_legal search "Klagefrist Kündigungsschutzklage" [--top 5]
 python -m casepal_legal norm KSchG 4
 python -m casepal_legal decision "2 AZR 682/12"
 python -m casepal_legal stats
+python -m casepal_legal snapshot --catalogue config/legal/issues/kuendigung.yaml --out eval/…json
 
 ``search`` is keyword-only: CLI input is not sealed, so it is never embedded or sent to a model.
 """
@@ -15,10 +16,39 @@ import argparse
 import asyncio
 import json
 from dataclasses import asdict
+from pathlib import Path
 
+from casepal_legal.catalogue import IssueCatalogue
 from casepal_legal.factory import legal_runtime
-from casepal_legal.index.base import Hit
-from casepal_legal.model import IndexedChunk, SourceId, file_number_key, law_key, section_key
+from casepal_legal.index.base import Hit, SearchIndex
+from casepal_legal.model import (
+    IndexedChunk,
+    SourceId,
+    chunk_to_json,
+    file_number_key,
+    law_key,
+    section_key,
+)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+async def _snapshot(index: SearchIndex, catalogue_path: Path, out: Path) -> None:
+    """Every chunk of every norm named in the catalogue (public statute text, no embeddings):
+    the offline index for the eval set."""
+    catalogue = IssueCatalogue.load(catalogue_path)
+    chunks: dict[str, IndexedChunk] = {}
+    for issue in catalogue.issues:
+        for ref in issue.norms:
+            for chunk in await index.norm(law_key(ref.law) or "", section_key(ref.section) or ""):
+                chunks[chunk.id] = chunk
+    ordered = sorted(chunks.values(), key=lambda c: (c.doc_key, c.locator))
+    payload = json.dumps([chunk_to_json(c) for c in ordered], ensure_ascii=False, indent=1)
+    await asyncio.to_thread(_write, out, payload + "\n")
+    print(f"{len(ordered)} chunks → {out}")
 
 
 def _show(chunk: IndexedChunk, score: float | None = None) -> None:
@@ -46,6 +76,9 @@ async def main(argv: list[str] | None = None) -> int:
     decision = sub.add_parser("decision")
     decision.add_argument("file_number")
     sub.add_parser("stats")
+    snapshot = sub.add_parser("snapshot")
+    snapshot.add_argument("--catalogue", required=True)
+    snapshot.add_argument("--out", required=True)
     args = parser.parse_args(argv)
 
     async with legal_runtime() as runtime:
@@ -69,6 +102,8 @@ async def main(argv: list[str] | None = None) -> int:
                 _show(chunk)
         elif args.command == "stats":
             print(json.dumps(await runtime.index.counts()))
+        elif args.command == "snapshot":
+            await _snapshot(runtime.index, Path(args.catalogue), Path(args.out))
     return 0
 
 

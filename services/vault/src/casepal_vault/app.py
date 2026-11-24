@@ -57,6 +57,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "tokens",
             "shred",
             "document_keys",
+            "match",  # analysis: drop public sources that name this case (ADR-0021)
         }
     ),
 }

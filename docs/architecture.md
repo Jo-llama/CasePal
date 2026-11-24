@@ -179,3 +179,17 @@ Known gaps:
 - Landesrecht, commentary literature and EU law (stub) are not covered; reports must say so.
 - Open Legal Data needs `CASEPAL_OLDP_API_TOKEN` for more than 100 requests per day.
 - The Azure AI Search contract runs only once the Azure environment exists (M9).
+
+## Status after M7 — analysis and report
+
+Confirmation → job `analysis` → Prüfungspunkte from the issue catalogue (code) → per issue: exact
+norms + public-query retrieval → case-dictionary check → Gutachten via the `gutachten` tool →
+citation check in code → Tatbestand, deadlines, risks, gaps in code → pseudonymised report.
+Staff API: `POST|GET /staff/cases/{id}/reports`, `GET …/reports/{rid}?view=pseudonymised|real`,
+`…/export.pdf|docx`, `PUT …/bundesland`, `GET …/deadlines`, `GET …/alerts`. See ADR-0021.
+
+Known gaps:
+- Only citations and quotes are verified automatically, not the reasoning; real-model quality is
+  measured by the eval model layer once an Azure deployment exists (M9).
+- Issue selection by keyword triggers (measured by the eval set); Kündigung catalogue only.
+- No staff UI yet: reports are reached through the staff API (M8 builds the panel).

@@ -82,6 +82,25 @@ async def test_public_legal_text_is_not_chat_content(
     )
 
 
+async def test_public_legal_text_only_in_analysis_requests(
+    llm: LLMClient, recording: RecordingBackend, receipts: ReceiptKey
+) -> None:
+    forged = ReceiptKey(b"f" * 32).seal_public_legal("§ 4 KSchG")
+    await _expect_violation(
+        llm,
+        recording,
+        ChatRequest(case_id=CASE, purpose="analysis_issue", messages=(message(Role.USER, forged),)),
+        "invalid_receipt",
+    )
+    legal = receipts.seal_public_legal("[Q1] § 4 KSchG – Will ein Arbeitnehmer geltend machen")
+    fact = receipts.seal_pseudonymised("[PERSON_1] erhielt die Kündigung am 03.11.2026.", CASE)
+    analysis = ChatRequest(
+        case_id=CASE, purpose="analysis_issue", messages=(message(Role.USER, fact, legal),)
+    )
+    await llm.complete(analysis)
+    assert recording.request_count == 1
+
+
 async def test_tampered_prompt_is_refused(
     llm: LLMClient, recording: RecordingBackend, prompts: PromptRegistry
 ) -> None:

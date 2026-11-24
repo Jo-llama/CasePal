@@ -19,8 +19,9 @@ legal advice to the client (RDG).
 | M4 Intake agent, Kündigung template, chat, summary | done |
 | M5 Documents: scan, OCR, redaction, cross-check | done |
 | M6 Legal sources and search index | done |
-| M7 Analysis, citation verification, report | next |
-| M8–M9 | see architecture.md |
+| M7 Analysis, citation verification, report | done |
+| M8 Staff panel, Entra ID, audit, retention | next |
+| M9 | see architecture.md |
 
 ## Local development
 
@@ -66,6 +67,19 @@ uv run pytest -m live libs/casepal_legal   # live contract checks (nightly in CI
 ```
 
 The worker also runs the ingestion nightly (`CASEPAL_LEGAL_INGEST_CRON`).
+
+### Analysis report
+
+After the client confirms the summary, the worker prepares the report. As handling lawyer:
+
+```bash
+GET  /staff/cases/{id}/reports                       # status
+GET  /staff/cases/{id}/reports/{rid}?view=real       # JSON with real names (audited)
+GET  /staff/cases/{id}/reports/{rid}/export.pdf?view=real
+GET  /staff/cases/{id}/reports/{rid}/export.docx
+PUT  /staff/cases/{id}/bundesland  {"bundesland": "HH"}
+uv run pytest -m eval tests/eval -s -p no:logging  # eval set → .data/eval-report.json
+```
 
 A real Azure OpenAI endpoint is optional: set `CASEPAL_LLM_PROVIDER=azure` and the endpoint and
 deployment names in `.env`, then sign in with `az login` (managed identity / `DefaultAzureCredential`).

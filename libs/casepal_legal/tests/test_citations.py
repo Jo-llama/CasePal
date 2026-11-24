@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import pytest
+from fakes import GII, KSCHG_XML, NEURIS, neuris_decision
+
+from casepal_legal.adapters.gii import parse_gii
+from casepal_legal.adapters.neuris import parse_neuris_decision
+from casepal_legal.citations import CitationVerifier, extract
+from casepal_legal.config import GiiLaw
+from casepal_legal.index.memory import MemoryIndex
+from casepal_legal.model import IndexedChunk, build_chunks
+
+
+def _norms(text: str) -> list[tuple[str | None, str | None, str | None]]:
+    return [(c.law, c.section, c.paragraph) for c in extract(text) if c.kind == "norm"]
+
+
+def test_norm_forms() -> None:
+    assert _norms("nach § 4 S. 1 KSchG") == [("KSchG", "§ 4", None)]
+    assert _norms("gemäß § 1 Abs. 2 S. 1 KSchG") == [("KSchG", "§ 1", "2")]
+    assert _norms("§§ 187 Abs. 1, 188 Abs. 2 BGB") == [("BGB", "§ 187", "1"), ("BGB", "§ 188", "2")]
+    assert _norms("§ 168 SGB IX") == [("SGB IX", "§ 168", None)]
+    assert _norms("§ 1a KSchG und § 9 KSchG") == [("KSchG", "§ 1a", None), ("KSchG", "§ 9", None)]
+    assert _norms("Art. 12 GG") == [("GG", "Art. 12", None)]
+    assert _norms("nach § 4 bleibt") == [(None, "§ 4", None)]
+    assert _norms("§ 5 GmbH") == [(None, "§ 5", None)]  # a company form is not a law
+
+
+def test_decisions_and_quotes() -> None:
+    found = extract(
+        "So BAG, Urteil vom 15.05.2024 – 9 AZR 901/99 (ECLI:DE:BAG:2024:150524.U.9AZR901.99.0): "
+        "„die dreiwöchige Klagefrist beginnt mit dem Zugang“."
+    )
+    kinds = [c.kind for c in found]
+    assert kinds == ["file_number", "ecli", "quote"]
+    assert found[0].value == "9 AZR 901/99"
+
+
+@pytest.fixture
+async def setup() -> tuple[CitationVerifier, list[IndexedChunk]]:
+    index = MemoryIndex()
+    statute = build_chunks(parse_gii(KSCHG_XML.encode(), GiiLaw("kschg"), GII))
+    decision = build_chunks(parse_neuris_decision(neuris_decision(), NEURIS))
+    await index.upsert(statute + decision)
+    return CitationVerifier(index), statute + decision
+
+
+async def test_verification(setup: tuple[CitationVerifier, list[IndexedChunk]]) -> None:
+    verifier, provided = setup
+    text = (
+        "Die Klage ist nach § 4 S. 1 KSchG binnen drei Wochen zu erheben; § 1 Abs. 2 KSchG; "
+        "§ 1 Abs. 9 KSchG; § 999 BGB; nach § 4 allein; BAG 9 AZR 901/99; BAG 7 AZR 123/98; "
+        "„innerhalb von drei Wochen nach Zugang der schriftlichen Kündigung Klage“; "
+        "„innerhalb von vier Wochen nach Zugang der schriftlichen Kündigung Klage“."
+    )
+    result = {c.display: (c.status, c.reason) for c in await verifier.check(text, provided)}
+    assert result["§ 4 KSchG"] == ("verified", "found")
+    assert result["§ 1 Abs. 2 KSchG"] == ("verified", "found")
+    assert result["§ 1 Abs. 9 KSchG"] == ("unverified", "paragraph_missing")
+    assert result["§ 999 BGB"] == ("unverified", "not_in_index")
+    assert result["§ 4 (Gesetz fehlt)"] == ("unverified", "law_missing")
+    assert result["BAG, Urteil vom 15.05.2024 – 9 AZR 901/99"] == ("verified", "found")
+    assert result["7 AZR 123/98"] == ("unverified", "not_in_index")
+    statuses = [c for c in await verifier.check(text, provided) if c.citation.kind == "quote"]
+    assert [q.status for q in statuses] == ["verified", "unverified"]
+
+
+async def test_quotes_must_come_from_provided_sources(
+    setup: tuple[CitationVerifier, list[IndexedChunk]],
+) -> None:
+    verifier, provided = setup
+    quote = "„innerhalb von drei Wochen nach Zugang der schriftlichen Kündigung Klage“"
+    other = [c for c in provided if c.citation != "§ 4 KSchG"]
+    checked = await verifier.check(quote, other)
+    assert checked[0].status == "unverified"
+    assert checked[0].reason == "not_in_sources"
+
+
+async def test_verified_but_not_provided_is_marked(
+    setup: tuple[CitationVerifier, list[IndexedChunk]],
+) -> None:
+    verifier, provided = setup
+    checked = await verifier.check("§ 23 KSchG", [c for c in provided if c.section == "§ 4"])
+    assert checked[0].status == "verified"
+    assert checked[0].provided is False

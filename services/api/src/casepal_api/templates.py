@@ -26,6 +26,11 @@ class FactSpec:
     required: bool
     label: str
     hint: str
+    short: str = ""  # label in the lawyer's report ("Zugang der Kündigung")
+
+    @property
+    def report_label(self) -> str:
+        return self.short or self.label
 
 
 @dataclass(frozen=True)
@@ -74,6 +79,7 @@ def _parse(data: dict[str, Any]) -> CaseTemplate:
                 bool(f.get("required", False)),
                 str(f["label"]),
                 str(f.get("hint", "")),
+                str(f.get("short", "")),
             )
             for f in data.get("facts", [])
         ),

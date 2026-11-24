@@ -118,6 +118,27 @@ class IndexedChunk:
         return replace(self, embedding=vector)
 
 
+def chunk_to_json(chunk: IndexedChunk) -> dict[str, object]:
+    data = asdict(chunk)
+    data.pop("embedding", None)
+    for key in ("decision_date", "version_date"):
+        if data[key] is not None:
+            data[key] = data[key].isoformat()
+    for key in ("file_numbers", "file_number_keys", "norms"):
+        data[key] = list(data[key])
+    return data
+
+
+def chunk_from_json(data: dict[str, object]) -> IndexedChunk:
+    values = dict(data)
+    for key in ("decision_date", "version_date"):
+        raw = values.get(key)
+        values[key] = date.fromisoformat(str(raw)) if raw else None
+    for key in ("file_numbers", "file_number_keys", "norms"):
+        values[key] = tuple(values.get(key) or ())  # type: ignore[arg-type]
+    return IndexedChunk(**values)  # type: ignore[arg-type]
+
+
 def chunk_id(doc_key: str, locator: str) -> str:
     return hashlib.sha256(f"{doc_key}\x00{locator}".encode()).hexdigest()[:32]
 

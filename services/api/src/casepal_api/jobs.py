@@ -1,6 +1,6 @@
 """Background jobs on Postgres (procrastinate, ADR-0008). Run the worker with:
 
-procrastinate --app=casepal_api.jobs.app worker --queues=documents,legal
+procrastinate --app=casepal_api.jobs.app worker --queues=documents,legal,analysis
 
 Legal sources are ingested nightly (cron from $CASEPAL_LEGAL_INGEST_CRON, Europe/Berlin).
 """
@@ -42,6 +42,13 @@ async def process_document(document_id: str) -> None:
     await _services().documents.process(document_id)
 
 
+@app.task(name="run_analysis", queue="analysis", retry=procrastinate.RetryStrategy(max_attempts=2))
+async def run_analysis(report_id: str) -> None:
+    engine = _services().analysis
+    if engine is not None:
+        await engine.run(report_id)
+
+
 LEGAL_CRON = os.environ.get("CASEPAL_LEGAL_INGEST_CRON", "17 3 * * *")
 
 
@@ -81,6 +88,19 @@ class ProcrastinateRunner:
             self._schema_checked = True
         async with app.open_async():
             await process_document.defer_async(document_id=document_id)
+
+
+class ProcrastinateAnalysisRunner:
+    def __init__(self, settings: ApiSettings) -> None:
+        self._settings = settings
+        self._schema_checked = False
+
+    async def enqueue(self, report_id: str) -> None:
+        if not self._schema_checked:
+            await ensure_schema()
+            self._schema_checked = True
+        async with app.open_async():
+            await run_analysis.defer_async(report_id=report_id)
 
 
 if __name__ == "__main__":  # python -m casepal_api.jobs ensure-schema

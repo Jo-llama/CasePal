@@ -3,7 +3,10 @@
 Nothing reaches a backend unless every message part is one of:
 
 * a ``TrustedPrompt`` identical to the registered prompt file,
-* a ``VerifiedPseudonymisedText`` or ``ModelOutput`` with a valid receipt for *this* case.
+* a ``VerifiedPseudonymisedText`` or ``ModelOutput`` with a valid receipt for *this* case,
+* a ``PublicLegalText`` (scope ``public``) — only in requests whose purpose is listed in
+  ``PUBLIC_SOURCE_PURPOSES`` (legal analysis, ADR-0021). The chunks were checked against the
+  case dictionary before sealing (``casepal_legal.Retriever.case_sources``).
 
 Verification happens before any network call; a failure raises ``BoundaryViolation``.
 """
@@ -46,6 +49,9 @@ from casepal_llm.types import (
 
 _log = get_logger("llm")
 
+# Request purposes that may carry public legal sources next to case content (ADR-0021).
+PUBLIC_SOURCE_PURPOSES = frozenset({"analysis_issue"})
+
 
 class BoundaryViolation(Exception):
     """Content that is not provably safe was about to be sent to the model."""
@@ -63,7 +69,11 @@ class LLMClient:
 
     # ---- verification -------------------------------------------------------------------
 
-    def _part_text(self, part: object, case_id: str) -> str:
+    def _part_text(self, part: object, case_id: str, purpose: str = "") -> str:
+        if type(part) is PublicLegalText and purpose in PUBLIC_SOURCE_PURPOSES:
+            if not self._receipts.verify(part) or part.scope != PUBLIC_SCOPE:
+                raise BoundaryViolation("invalid_receipt")
+            return part.text
         if type(part) is TrustedPrompt:
             if not self._prompts.is_authentic(part):
                 raise BoundaryViolation("prompt_not_registered")
@@ -76,10 +86,12 @@ class LLMClient:
             return part.text
         raise BoundaryViolation("unsealed_content")
 
-    def _wire_message(self, message: ChatMessage, case_id: str) -> dict[str, Any]:
+    def _wire_message(
+        self, message: ChatMessage, case_id: str, purpose: str = ""
+    ) -> dict[str, Any]:
         if not isinstance(message.parts, tuple):
             raise BoundaryViolation("unsealed_content")
-        content = "".join(self._part_text(p, case_id) for p in message.parts)
+        content = "".join(self._part_text(p, case_id, purpose) for p in message.parts)
         wire: dict[str, Any] = {"role": message.role.value, "content": content}
         if message.tool_calls:
             if message.role is not Role.ASSISTANT:
@@ -121,7 +133,9 @@ class LLMClient:
         return WireRequest(
             case_id=request.case_id,
             purpose=request.purpose,
-            messages=[self._wire_message(m, request.case_id) for m in request.messages],
+            messages=[
+                self._wire_message(m, request.case_id, request.purpose) for m in request.messages
+            ],
             tools=[self._wire_tool(t) for t in request.tools],
             max_output_tokens=request.max_output_tokens,
             temperature=request.temperature,

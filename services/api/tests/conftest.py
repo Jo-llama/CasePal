@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -12,13 +14,15 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from casepal_api.analysis.deadlines import DeadlineWatch
+from casepal_api.analysis.wiring import ImmediateAnalysis, wire_analysis
 from casepal_api.auth import DevAuthenticator, StaffRole
 from casepal_api.db import Base
 from casepal_api.documents import DocumentService, ImmediateRunner
 from casepal_api.links import LinkService
 from casepal_api.main import create_app
 from casepal_api.notify import InMemoryNotifier
-from casepal_api.services import Services, wire_intake
+from casepal_api.services import Services, deadline_hook, wire_intake
 from casepal_api.settings import ApiSettings
 from casepal_api.templates import TemplateRegistry
 from casepal_core.pii import Accepted, FailClosed, Finding
@@ -27,7 +31,17 @@ from casepal_core.sealed import ReceiptKey
 from casepal_docs.blobstore import InMemoryBlobStore
 from casepal_docs.processor import DocumentProcessor
 from casepal_docs.scanner import StubScanner
+from casepal_legal.index.memory import MemoryIndex
+from casepal_legal.model import (
+    ChunkDraft,
+    Kind,
+    LegalDocument,
+    SourceId,
+    build_chunks,
+    chunk_from_json,
+)
 from casepal_llm import LLMClient
+from casepal_llm.testing import hashed_embedding
 from casepal_vault.policy import TrustedCallerPolicy
 from casepal_vault.store import VaultStore
 
@@ -111,6 +125,58 @@ def pseudonymiser(vault_store: VaultStore, receipts: ReceiptKey) -> DictionaryPs
     return DictionaryPseudonymiser(vault_store, receipts)
 
 
+SNAPSHOT = Path(__file__).resolve().parents[3] / "eval" / "legal_snapshot.json"
+
+
+def synthetic_decision(text: str, number: str = "KARE900000077") -> LegalDocument:
+    """A synthetic BAG decision (file number 9xx/99 does not exist)."""
+    return LegalDocument(
+        key=f"neuris:{number}",
+        source=SourceId.NEURIS,
+        kind=Kind.DECISION,
+        title="BAG, Urteil vom 12.03.2024 – 2 AZR 977/99",
+        url=f"https://testphase.rechtsinformationen.bund.de/v1/rechtsprechung/{number}.html",
+        licence="Amtliches Werk (§ 5 UrhG)",
+        court="BAG",
+        decision_type="Urteil",
+        file_numbers=("2 AZR 977/99",),
+        decision_date=date(2024, 3, 12),
+        chunks=(
+            ChunkDraft(
+                locator="leitsatz",
+                citation="BAG, Urteil vom 12.03.2024 – 2 AZR 977/99",
+                heading="Leitsatz",
+                text=text,
+            ),
+        ),
+    )
+
+
+@pytest.fixture
+async def legal_index() -> MemoryIndex:
+    """Public statutes from the eval snapshot + synthetic decisions, embedded by the mock."""
+    chunks = [chunk_from_json(c) for c in json.loads(SNAPSHOT.read_text(encoding="utf-8"))]
+    chunks += build_chunks(
+        synthetic_decision(
+            "Die Klagefrist von drei Wochen nach Zugang gilt für alle Unwirksamkeitsgründe; "
+            "der Arbeitnehmer muss innerhalb der Frist Kündigungsschutzklage erheben."
+        )
+    )
+    chunks += build_chunks(
+        synthetic_decision(
+            "Der Niederlassungsleiter Detlef Ommerborn kündigte ohne Vollmacht; die Klagefrist "
+            "wurde gewahrt.",
+            number="KARE900000078",
+        )
+    )
+    # same vectors as the mock backend (dim 8), computed directly: no request is recorded
+    index = MemoryIndex()
+    await index.upsert(
+        [c.with_embedding(tuple(hashed_embedding(c.embedding_input, 8))) for c in chunks]
+    )
+    return index
+
+
 @pytest.fixture
 def services(
     api_settings: ApiSettings,
@@ -123,11 +189,24 @@ def services(
     prompts: PromptRegistry,
     llm: LLMClient,
     blobs: InMemoryBlobStore,
+    receipts: ReceiptKey,
+    legal_index: MemoryIndex,
 ) -> Services:
     sessions: sessionmaker[Session] = sessionmaker(app_engine, expire_on_commit=False)
     templates = TemplateRegistry()
+    watch = DeadlineWatch(sessions, clock)
     gate, agent = wire_intake(
-        api_settings, sessions, vault_store, pseudonymiser, templates, prompts, llm
+        api_settings,
+        sessions,
+        vault_store,
+        pseudonymiser,
+        templates,
+        prompts,
+        llm,
+        on_fact=deadline_hook(watch),
+    )
+    analysis = wire_analysis(
+        sessions, llm, prompts, templates, receipts, legal_index, vault_store, clock=clock
     )
     documents = DocumentService(
         sessions,
@@ -149,6 +228,9 @@ def services(
         agent=agent,
         documents=documents,
         jobs=ImmediateRunner(documents),
+        analysis=analysis,
+        analysis_jobs=ImmediateAnalysis(analysis),
+        deadlines=watch,
     )
 
 

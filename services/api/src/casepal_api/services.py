@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -12,6 +12,14 @@ from sqlalchemy.pool import StaticPool
 
 from casepal_api.agent.agent import IntakeAgent
 from casepal_api.agent.template_prompts import register_all
+from casepal_api.analysis.deadlines import RECEIPT_KEY, DeadlineWatch
+from casepal_api.analysis.engine import AnalysisEngine
+from casepal_api.analysis.wiring import (
+    AnalysisRunner,
+    ImmediateAnalysis,
+    InProcessAnalysis,
+    wire_analysis,
+)
 from casepal_api.auth import DenyAllAuthenticator, DevAuthenticator, StaffAuthenticator
 from casepal_api.db import Base, SqlReviewQueue
 from casepal_api.documents import (
@@ -27,10 +35,13 @@ from casepal_api.settings import ApiSettings
 from casepal_api.templates import TemplateRegistry
 from casepal_core.pii import EntityType, RoleLabel
 from casepal_core.prompts import PromptRegistry
+from casepal_core.sealed import ReceiptKey
+from casepal_core.settings import LLMProvider
 from casepal_docs.blobstore import AzureBlobStore, BlobStore, InMemoryBlobStore
 from casepal_docs.extract import TesseractOcr
 from casepal_docs.processor import DocumentProcessor
 from casepal_docs.scanner import ClamAVScanner, MalwareScanner, StubScanner
+from casepal_legal.index.base import SearchIndex
 from casepal_llm import LLMClient, build_llm_client
 from casepal_vault.policy import Principal
 
@@ -77,6 +88,8 @@ class ApiVault(Protocol):
         self, case_id: str, document_id: str, wrapped: bytes, principal: Principal
     ) -> bytes: ...
 
+    def match(self, case_id: str, text: str) -> Sequence[object]: ...
+
 
 @dataclass
 class Services:
@@ -93,6 +106,9 @@ class Services:
     agent: IntakeAgent
     documents: DocumentService
     jobs: JobRunner
+    analysis: AnalysisEngine | None = None
+    analysis_jobs: AnalysisRunner | None = None
+    deadlines: DeadlineWatch | None = None
 
 
 def wire_intake(
@@ -103,12 +119,23 @@ def wire_intake(
     templates: TemplateRegistry,
     prompts: PromptRegistry,
     llm: LLMClient,
+    *,
+    on_fact: Callable[[str, str], object] | None = None,
 ) -> tuple[IntakeGate, IntakeAgent]:
     """Shared by production wiring and tests: one prompt registry for templates and the LLM."""
     register_all(prompts, templates)
     gate = IntakeGate(pseudonymiser, vault, SqlReviewQueue(sessions))
-    agent = IntakeAgent(sessions, gate, llm, prompts, templates, vault)
+    agent = IntakeAgent(sessions, gate, llm, prompts, templates, vault, on_fact=on_fact)
     return gate, agent
+
+
+def deadline_hook(watch: DeadlineWatch) -> Callable[[str, str], object]:
+    """Raise the lawyer's alert as soon as the date of receipt is recorded (ADR-0012)."""
+
+    def hook(case_id: str, key: str) -> object:
+        return watch.check(case_id) if key == RECEIPT_KEY else None
+
+    return hook
 
 
 def build_services(settings: ApiSettings) -> Services:
@@ -137,11 +164,36 @@ def build_services(settings: ApiSettings) -> Services:
     )
     templates = TemplateRegistry()
     prompts = PromptRegistry(settings.prompts_dir)
-    llm = build_llm_client(settings, prompts=prompts)
+    receipts = ReceiptKey(settings.receipt_key_bytes())  # one key: wrapper and retriever
+    llm = build_llm_client(settings, prompts=prompts, receipts=receipts)
     pseudonymiser = PseudonymiserHttpClient(
         settings.pseudonymizer_url, settings.pseudonymizer_token.get_secret_value()
     )
-    gate, agent = wire_intake(settings, sessions, vault, pseudonymiser, templates, prompts, llm)
+    watch = DeadlineWatch(sessions)
+    gate, agent = wire_intake(
+        settings,
+        sessions,
+        vault,
+        pseudonymiser,
+        templates,
+        prompts,
+        llm,
+        on_fact=deadline_hook(watch),
+    )
+    analysis = wire_analysis(
+        sessions,
+        llm,
+        prompts,
+        templates,
+        receipts,
+        _legal_index(),
+        vault,
+        model_name=(
+            settings.azure_openai_chat_deployment
+            if settings.llm_provider is LLMProvider.AZURE
+            else "mock"
+        ),
+    )
     blobs = _blob_store(settings)
     documents = DocumentService(sessions, blobs, vault, build_processor(settings, pseudonymiser))
     return Services(
@@ -158,7 +210,27 @@ def build_services(settings: ApiSettings) -> Services:
         agent=agent,
         documents=documents,
         jobs=build_jobs(settings, documents),
+        analysis=analysis,
+        analysis_jobs=build_analysis_jobs(settings, analysis),
+        deadlines=watch,
     )
+
+
+def _legal_index() -> SearchIndex:
+    from casepal_legal.factory import build_index
+    from casepal_legal.settings import LegalSettings
+
+    return build_index(LegalSettings())
+
+
+def build_analysis_jobs(settings: ApiSettings, engine: AnalysisEngine) -> AnalysisRunner:
+    if settings.jobs == "immediate":
+        return ImmediateAnalysis(engine)
+    if settings.jobs == "procrastinate":
+        from casepal_api.jobs import ProcrastinateAnalysisRunner
+
+        return ProcrastinateAnalysisRunner(settings)
+    return InProcessAnalysis(engine)
 
 
 def _blob_store(settings: ApiSettings) -> BlobStore:

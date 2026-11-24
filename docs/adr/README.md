@@ -20,3 +20,4 @@
 - [ADR-0018: Deterministic summary, template-sourced explanations, two tools only](0018-intake-summary-and-tools.md)
 - [ADR-0019: Document pipeline — encryption, scanning, text-only to the model, raster redaction](0019-documents.md)
 - [ADR-0020: Legal sources — adapters, idempotent ingestion, sealed retrieval](0020-legal-sources.md)
+- [ADR-0021: Analysis engine, public sources in prompts, report](0021-analysis-and-report.md)

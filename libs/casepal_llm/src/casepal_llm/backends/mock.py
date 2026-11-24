@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 from collections import deque
@@ -52,6 +53,8 @@ class ScriptedBackend:
             return self._queue.popleft()
         if self.responder is not None:
             return self.responder(request)
+        if request.purpose == "analysis_issue":
+            return analysis_mock_step(request)
         return MockStep(text=DEFAULT_REPLY)
 
     @staticmethod
@@ -93,3 +96,24 @@ def hashed_embedding(text: str, dim: int) -> list[float]:
         vector[0] = 1.0
         return vector
     return [x / norm for x in vector]
+
+
+_SOURCE_LABEL = re.compile(r"(?m)^\[Q(\d+)\] ([^\n]+?)(?: \(Stand [^)]*\))?$")
+
+
+def analysis_mock_step(request: WireRequest) -> MockStep:
+    """Local development without a model: a structured, clearly marked placeholder assessment
+    that cites the first sources it was given (so citation verification has something to do)."""
+    content = "\n".join(str(m.get("content") or "") for m in request.messages)
+    labels = [label.strip() for _, label in _SOURCE_LABEL.findall(content)][:2]
+    cited = " und ".join(labels) if labels else "die bereitgestellten Quellen"
+    args = {
+        "obersatz": f"[MOCK] Zu prüfen ist dieser Punkt anhand von {cited}.",
+        "voraussetzungen": f"[MOCK] Maßgeblich sind {cited}.",
+        "subsumtion": "[MOCK] Kein Modell konfiguriert: hier stünde die Subsumtion.",
+        "ergebnis": "[MOCK] Ergebnis offen.",
+        "konfidenz": "niedrig",
+        "offene_fragen": "[MOCK] Echtes Modell konfigurieren (CASEPAL_LLM_PROVIDER=azure).",
+    }
+    call = WireToolCall(id="mock-gutachten", name="gutachten", arguments=json.dumps(args))
+    return MockStep(tool_calls=(call,))

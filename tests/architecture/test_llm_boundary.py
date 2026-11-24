@@ -41,6 +41,7 @@ SEAL_ALLOWED: dict[str, tuple[str, ...]] = {
         "libs/casepal_core/src/casepal_core/prompts.py",
         "libs/casepal_core/tests/",
         "services/api/src/casepal_api/agent/template_prompts.py",  # config/templates only
+        "services/api/src/casepal_api/analysis/prompts.py",  # config/legal/issues only
         "services/api/tests/",
     ),
     "seal_pseudonymised": (
@@ -51,6 +52,7 @@ SEAL_ALLOWED: dict[str, tuple[str, ...]] = {
         "services/api/tests/",  # simulates pseudonymiser output at the gate
         "libs/casepal_legal/tests/",  # simulates a pseudonymised retrieval query
         "tests/leak/",
+        "tests/eval/",  # eval cases are written pseudonymised
     ),
     "seal_model_output": (
         "libs/casepal_llm/src/",
@@ -60,6 +62,7 @@ SEAL_ALLOWED: dict[str, tuple[str, ...]] = {
     ),
     "seal_public_legal": (
         "libs/casepal_legal/",
+        "tests/eval/",  # embeds the public statute snapshot for the eval index
         "libs/casepal_core/src/casepal_core/sealed.py",
         "libs/casepal_core/tests/",
         "libs/casepal_llm/tests/",
@@ -186,7 +189,9 @@ LEGAL_BACKENDS = (
 LEGAL_BACKEND_ALLOWED = (
     "libs/casepal_legal/",
     "services/api/migrations/",  # creates the legal schema from the versioned statements
+    "services/api/tests/",
     "tests/leak/",
+    "tests/eval/",
 )
 
 

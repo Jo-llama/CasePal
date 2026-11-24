@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -107,7 +107,10 @@ class IntakeAgent:
         prompts: PromptRegistry,
         templates: TemplateRegistry,
         vault: AgentVault,
+        *,
+        on_fact: Callable[[str, str], object] | None = None,
     ) -> None:
+        self._on_fact = on_fact  # (case_id, key) after a fact is stored, e.g. deadline alert
         self._sessions = sessions
         self._gate = gate
         self._llm = llm
@@ -316,6 +319,8 @@ class IntakeAgent:
                 ):
                     old.superseded_by = fact.id
         _log.info("fact.recorded", case_id=case_id, source=source.kind, status=key)
+        if self._on_fact is not None:
+            self._on_fact(case_id, key)
         return True
 
     def _request_document(

@@ -9,10 +9,15 @@ COPY services ./services
 RUN uv sync --frozen --no-dev --no-editable --package casepal-api
 
 FROM python:3.12-slim
-RUN useradd --uid 10001 --create-home casepal
+# fonts-dejavu-core: Unicode font for the PDF report export („ “ § – ✓)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 10001 --create-home casepal
 COPY --from=build /opt/venv /opt/venv
 COPY prompts /app/prompts
 COPY config/templates /app/config/templates
+COPY config/legal /app/config/legal
 COPY services/api/alembic.ini /app/alembic.ini
 COPY services/api/migrations /app/migrations
 WORKDIR /app

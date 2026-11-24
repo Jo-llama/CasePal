@@ -58,6 +58,8 @@ class Case(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Bundesland of the competent labour court (holidays for § 193 BGB); set by the lawyer.
+    bundesland: Mapped[str | None] = mapped_column(String(2), nullable=True)
 
 
 class CaseAssignment(Base):
@@ -175,7 +177,7 @@ class Fact(Base):
     status: Mapped[str] = mapped_column(
         String(16), default="proposed"
     )  # proposed|corrected|confirmed
-    source_kind: Mapped[str] = mapped_column(String(16))  # message | document | client_correction
+    source_kind: Mapped[str] = mapped_column(String(32))  # message | document | client_correction
     source_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -240,6 +242,37 @@ class SummaryConfirmation(Base):
     invitation_id: Mapped[str] = mapped_column(String(36))
     fact_ids: Mapped[list[str]] = mapped_column(JSON)  # exactly what the client confirmed
     confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Report(Base):
+    """Analysis report (ADR-0021). ``content`` is pseudonymised; real values are filled in only
+    when the handling lawyer views or exports it."""
+
+    __tablename__ = "report"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # queued|running|ready|failed
+    trigger: Mapped[str] = mapped_column(String(16))  # confirmation | staff
+    requested_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(32), nullable=True)  # failure code
+    content: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CaseAlert(Base):
+    """Something the handling lawyer must see now, e.g. a short Klagefrist (ADR-0012)."""
+
+    __tablename__ = "case_alert"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))  # deadline_urgent | deadline_expired
+    due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)  # ISO date
+    source_fact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReviewItem(Base):

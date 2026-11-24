@@ -91,4 +91,5 @@ markers = [
     "slow: loads the German spaCy model",
     "pg: needs Postgres with pgvector (CASEPAL_TEST_PG_URL)",
     "live: calls public legal source APIs (nightly only)",
+    "eval: analysis eval set (pipeline layer always; model layer with CASEPAL_EVAL_MODEL=1)",
 ]

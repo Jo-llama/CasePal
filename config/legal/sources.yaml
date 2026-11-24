@@ -10,11 +10,11 @@ gii:  # Gesetze im Internet: XML per law, discovered via gii-toc.xml; chunks per
       area: arbeitsrecht
       # Only the parts relevant to dismissals: declarations, deadlines, employment contract.
       sections: ["104-113", "116-144", "164-181", "186-193", "194-218", "241-242", "280-288",
-                 "293-304", "611-630h", "812-822"]
+                 "293-304", "314", "611-630h", "812-822"]
     - { slug: tzbfg, area: arbeitsrecht }
     - { slug: betrvg, area: arbeitsrecht }
     - { slug: arbgg, area: arbeitsrecht }
-    - { slug: sgb_9_2018, area: arbeitsrecht, sections: ["2", "151-152", "168-175", "178"] }
+    - { slug: sgb_9_2018, area: arbeitsrecht, sections: ["2", "151-152", "164-175", "178"] }
     - { slug: muschg_2018, area: arbeitsrecht }
     - { slug: beeg, area: arbeitsrecht }
     - { slug: pflegezg, area: arbeitsrecht }

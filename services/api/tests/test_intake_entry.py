@@ -216,8 +216,12 @@ def test_single_submission(
         ).status_code
         == 401
     )
-    detail = client.get(f"/staff/cases/{invite.case_id}", headers=auth("lawyer-1", LAWYER)).json()
-    assert detail["status"] == "submitted"
+    lawyer = auth("lawyer-1", LAWYER)
+    detail = client.get(f"/staff/cases/{invite.case_id}", headers=lawyer).json()
+    # submission starts the analysis (immediate runner in tests: the report is already ready)
+    assert detail["status"] == "report_ready"
+    reports = client.get(f"/staff/cases/{invite.case_id}/reports", headers=lawyer).json()
+    assert [(r["trigger"], r["status"]) for r in reports["reports"]] == [("confirmation", "ready")]
 
 
 def test_logout(client: TestClient, notifier: InMemoryNotifier, invite: Invite) -> None:

@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+
 from casepal_core.sealed import PublicLegalText, ReceiptKey, VerifiedPseudonymisedText
 from casepal_legal.index.base import Hit, SearchFilters, SearchIndex, SearchRequest
 from casepal_legal.model import IndexedChunk
@@ -60,3 +63,55 @@ class Retriever:
 
     def public_text(self, chunk: IndexedChunk) -> PublicLegalText:
         return self._receipts.seal_public_legal(f"{chunk.citation}\n{chunk.text}")
+
+    async def case_sources(
+        self,
+        case_id: str,
+        chunks: Sequence[IndexedChunk],
+        contains_case_entity: CaseMatcher,
+        *,
+        first_number: int = 1,
+    ) -> CaseSources:
+        """Seal retrieved chunks for a prompt of this case (ADR-0021).
+
+        A public decision may name a person or company of *this* case. Every chunk is checked
+        against the case dictionary (vault blind index) first; a chunk with a match is excluded,
+        never sealed, so public text cannot re-link pseudonyms in a case prompt.
+        """
+        out = CaseSources()
+        number = first_number
+        for chunk in chunks:
+            if await contains_case_entity(case_id, f"{chunk.citation}\n{chunk.text}"):
+                out.excluded.append(chunk)
+                continue
+            label = source_label(number, chunk)
+            sealed = self._receipts.seal_public_legal(f"{label}\n{chunk.text}\n")
+            out.sources.append(SealedSource(label, number, chunk, sealed))
+            number += 1
+        return out
+
+
+CaseMatcher = Callable[[str, str], Awaitable[bool]]
+
+
+def source_label(number: int, chunk: IndexedChunk) -> str:
+    if chunk.kind == "statute":
+        stand = f" (Stand {chunk.version_date.strftime('%d.%m.%Y')})" if chunk.version_date else ""
+        heading = f" – {chunk.heading}" if chunk.heading else ""
+        return f"[Q{number}] {chunk.citation}{heading}{stand}"
+    part = f" – {chunk.heading}" if chunk.heading else ""
+    return f"[Q{number}] {chunk.citation}{part}"
+
+
+@dataclass(frozen=True, slots=True)
+class SealedSource:
+    label: str
+    number: int
+    chunk: IndexedChunk
+    text: PublicLegalText
+
+
+@dataclass
+class CaseSources:
+    sources: list[SealedSource] = field(default_factory=list)
+    excluded: list[IndexedChunk] = field(default_factory=list)

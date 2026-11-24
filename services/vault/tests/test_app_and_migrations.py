@@ -52,11 +52,23 @@ def test_pseudonymizer_cannot_reveal_or_register(client: TestClient) -> None:
     )
 
 
-def test_api_cannot_match(client: TestClient) -> None:
-    assert (
-        client.post("/v1/cases/c1/match", json={"text": "x"}, headers=_auth("tok-api")).status_code
-        == 403
+def test_api_match_returns_tokens_never_values(client: TestClient) -> None:
+    """The api may match (ADR-0021: drop public sources that name the case). A match carries the
+    span and the pseudonym token only — strictly less than ``reveal``, which the api already has."""
+    entry = {"entity_type": "PERSON", "value": "Detlef Ommerborn", "role": "VORGESETZTER"}
+    client.post("/v1/cases/c1/entries", json=entry, headers=_auth("tok-api")).raise_for_status()
+    r = client.post(
+        "/v1/cases/c1/match", json={"text": "Herr Detlef Ommerborn"}, headers=_auth("tok-api")
     )
+    assert r.status_code == 200
+    assert "Ommerborn" not in r.text
+    assert "[VORGESETZTER_1]" in r.text
+    reveal = client.post(
+        "/v1/cases/c1/reveal",
+        json={"tokens": ["[VORGESETZTER_1]"], "principal": {"kind": "handling_lawyer", "id": "x"}},
+        headers=_auth("tok-pseudo"),
+    )
+    assert reveal.status_code == 403  # the pseudonymiser still cannot reveal
 
 
 def test_register_match_reveal_roundtrip(client: TestClient) -> None:

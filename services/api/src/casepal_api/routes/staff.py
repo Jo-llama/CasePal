@@ -17,12 +17,24 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from casepal_api.analysis.deadlines import compute as compute_deadlines
+from casepal_api.analysis.render import reidentified, to_docx, to_pdf, tokens_in
 from casepal_api.auth import AuthError, StaffPrincipal, StaffRole
-from casepal_api.db import Case, CaseAssignment, ClientInvitation, Pseudonym, StaffUser
+from casepal_api.db import (
+    Case,
+    CaseAlert,
+    CaseAssignment,
+    ClientInvitation,
+    Fact,
+    Pseudonym,
+    Report,
+    StaffUser,
+)
 from casepal_api.links import IntakeError
 from casepal_api.services import Services
 from casepal_core.logging import get_logger
 from casepal_core.pii import EntityType, RoleLabel
+from casepal_legal.holidays import Bundesland
 from casepal_vault.policy import Principal, PrincipalKind
 from casepal_vault.store import RevealDenied
 
@@ -354,3 +366,183 @@ def original_document(case_id: str, document_id: str, svc: Svc, principal: Staff
         media_type=_MEDIA.get(kind, "application/octet-stream"),
         headers={"Content-Disposition": f'attachment; filename="{document_id}-original.{kind}"'},
     )
+
+
+# ---- analysis reports (M7) -----------------------------------------------------------------
+
+
+def _report_row(r: Report) -> dict[str, str | None]:
+    return {
+        "id": r.id,
+        "status": r.status,
+        "trigger": r.trigger,
+        "reason": r.reason,
+        "created_at": r.created_at.isoformat(),
+        "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+    }
+
+
+@router.post("/cases/{case_id}/reports", status_code=202)
+async def start_report(case_id: str, svc: Svc, principal: Staff) -> dict[str, str | None]:
+    """Handling lawyer: (re-)run the analysis, e.g. after new documents."""
+    if svc.analysis is None or svc.analysis_jobs is None:
+        raise HTTPException(status_code=503, detail="analysis_not_configured")
+    with svc.sessions.begin() as s:
+        user_id = _require(s, principal, case_id, write=True)
+    report_id = svc.analysis.create(case_id, "staff", requested_by=user_id)
+    await svc.analysis_jobs.enqueue(report_id)
+    with svc.sessions() as s:
+        report = s.get(Report, report_id)
+        if report is None:
+            raise HTTPException(status_code=404)
+        return _report_row(report)
+
+
+@router.get("/cases/{case_id}/reports")
+def list_reports(
+    case_id: str, svc: Svc, principal: Staff
+) -> dict[str, list[dict[str, str | None]]]:
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=False)
+        rows = s.scalars(
+            select(Report).where(Report.case_id == case_id).order_by(Report.created_at.desc())
+        ).all()
+        return {"reports": [_report_row(r) for r in rows]}
+
+
+def _report_content(
+    svc: Services, principal: StaffPrincipal, case_id: str, report_id: str, view: str
+) -> dict[str, object]:
+    if view not in ("pseudonymised", "real"):
+        raise HTTPException(status_code=422, detail="invalid_view")
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=(view == "real"))  # real values: lawyer only
+        report = s.get(Report, report_id)
+        if report is None or report.case_id != case_id:
+            raise HTTPException(status_code=404)
+        if report.status != "ready" or report.content is None:
+            raise HTTPException(status_code=409, detail=f"report_{report.status}")
+        content = report.content
+    if view == "pseudonymised":
+        return content
+    tokens = sorted(tokens_in(content))
+    try:
+        mapping = (
+            svc.vault.reveal(
+                case_id, tokens, Principal(PrincipalKind.HANDLING_LAWYER, principal.oid)
+            )
+            if tokens
+            else {}
+        )
+    except RevealDenied:
+        raise HTTPException(status_code=404) from None
+    _log.info("report.revealed", case_id=case_id, report_id=report_id, count=len(mapping))
+    return reidentified(content, mapping)  # type: ignore[no-any-return]
+
+
+@router.get("/cases/{case_id}/reports/{report_id}")
+def get_report(
+    case_id: str, report_id: str, svc: Svc, principal: Staff, view: str = "pseudonymised"
+) -> dict[str, object]:
+    return {"view": view, "report": _report_content(svc, principal, case_id, report_id, view)}
+
+
+_EXPORTS = {
+    "pdf": ("application/pdf", to_pdf),
+    "docx": (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        to_docx,
+    ),
+}
+
+
+@router.get("/cases/{case_id}/reports/{report_id}/export.{fmt}")
+def export_report(
+    case_id: str,
+    report_id: str,
+    fmt: str,
+    svc: Svc,
+    principal: Staff,
+    view: str = "pseudonymised",
+) -> Response:
+    if fmt not in _EXPORTS:
+        raise HTTPException(status_code=404)
+    content = _report_content(svc, principal, case_id, report_id, view)
+    media, render = _EXPORTS[fmt]
+    data = render(content, view)
+    _log.info("report.exported", case_id=case_id, report_id=report_id, status=f"{fmt}_{view}")
+    return Response(
+        data,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="bericht-{report_id[:8]}-{view}.{fmt}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+class BundeslandIn(BaseModel):
+    bundesland: Bundesland | None
+
+
+@router.put("/cases/{case_id}/bundesland")
+def set_bundesland(
+    case_id: str, body: BundeslandIn, svc: Svc, principal: Staff
+) -> dict[str, str | None]:
+    """Bundesland of the competent labour court (public holidays for § 193 BGB)."""
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+        case = s.get(Case, case_id)
+        if case is None:  # pragma: no cover - _require checked it
+            raise HTTPException(status_code=404)
+        case.bundesland = body.bundesland.value if body.bundesland else None
+    if svc.deadlines is not None:
+        svc.deadlines.check(case_id)
+    return {"bundesland": body.bundesland.value if body.bundesland else None}
+
+
+@router.get("/cases/{case_id}/deadlines")
+def deadlines(case_id: str, svc: Svc, principal: Staff) -> dict[str, list[dict[str, object]]]:
+    """Computed live from the current facts (ADR-0012); always 'to be confirmed by the lawyer'."""
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=False)
+        case = s.get(Case, case_id)
+        if case is None:  # pragma: no cover - _require checked it
+            raise HTTPException(status_code=404)
+        facts = list(
+            s.scalars(select(Fact).where(Fact.case_id == case_id, Fact.superseded_by.is_(None)))
+        )
+        found = compute_deadlines(case, facts, datetime.now(UTC).date())
+    return {"deadlines": [d.as_dict() for d in found]}
+
+
+@router.get("/cases/{case_id}/alerts")
+def alerts(case_id: str, svc: Svc, principal: Staff) -> dict[str, list[dict[str, str | None]]]:
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=False)
+        rows = s.scalars(
+            select(CaseAlert).where(CaseAlert.case_id == case_id).order_by(CaseAlert.created_at)
+        ).all()
+        return {
+            "alerts": [
+                {
+                    "id": a.id,
+                    "kind": a.kind,
+                    "due_date": a.due_date,
+                    "created_at": a.created_at.isoformat(),
+                    "acknowledged_at": a.acknowledged_at.isoformat() if a.acknowledged_at else None,
+                }
+                for a in rows
+            ]
+        }
+
+
+@router.post("/cases/{case_id}/alerts/{alert_id}/ack")
+def acknowledge_alert(case_id: str, alert_id: str, svc: Svc, principal: Staff) -> dict[str, str]:
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+        alert = s.get(CaseAlert, alert_id)
+        if alert is None or alert.case_id != case_id:
+            raise HTTPException(status_code=404)
+        alert.acknowledged_at = datetime.now(UTC)
+    return {"status": "acknowledged"}
