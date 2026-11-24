@@ -98,3 +98,19 @@ is tested by making the replay detector report itself unavailable.
 | M7 | Analysis engine, citation verification, deadlines, report, PDF/DOCX export, eval set |
 | M8 | Staff panel: Entra ID, roles, reveal, audit, retention, export API |
 | M9 | Bicep infrastructure and deployment pipeline |
+
+## Status after M2 — known gaps (tracked)
+
+- **Azure replay recording is hand-authored** (`services/pseudonymizer/recordings/`). It must be
+  replaced by the first real nightly run (`azure_drift --update`) once Azure exists (M9). The
+  nightly workflow fails with "not configured" until then, on purpose.
+- **Service-to-service auth** uses per-caller bearer tokens locally; M9 replaces them with Entra
+  tokens of managed identities. The endpoint allowlist per caller stays.
+- **Reveal authorisation** uses `StaticAccessPolicy`; M8 backs it with Entra app roles and case
+  assignments. The vault currently trusts the api to name the principal; M8 makes the vault verify
+  the user's token itself.
+- **Audit** goes to the log (`LogAuditSink`, IDs and pseudonyms only) until the append-only audit
+  table in M8.
+- **Over-pseudonymisation** is preferred to leaks: a surname that is also a common noun ("Koch")
+  is replaced everywhere in that case once registered. Measured via the leak report.
+- **The gate is not yet exposed** through an HTTP endpoint; that happens with the intake chat (M4).

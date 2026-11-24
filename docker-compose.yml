@@ -1,6 +1,10 @@
 # Local development stack. Synthetic data only.
-# M2 adds: pseudonymizer (Presidio + de_core_news_lg), vault. M5 adds: clamav. M3 adds: web apps.
+# M3 adds: web apps. M5 adds: clamav.
 name: casepal
+
+x-local-secrets: &local-secrets
+  CASEPAL_ENV: local
+  CASEPAL_RECEIPT_KEY: ${CASEPAL_RECEIPT_KEY:?generate with python -c "import secrets; print(secrets.token_hex(32))"}
 
 services:
   postgres:
@@ -28,22 +32,48 @@ services:
     image: axllent/mailpit:latest
     ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
 
-  api:
-    build:
-      context: .
-      dockerfile: services/api/Dockerfile
+  vault:  # internal only — no published port
+    build: { context: ., dockerfile: services/vault/Dockerfile }
     environment:
       CASEPAL_ENV: local
+      CASEPAL_VAULT_DATABASE_URL: postgresql+psycopg://casepal_vault:${CASEPAL_VAULT_DB_PASSWORD}@postgres:5432/casepal_vault
+      CASEPAL_VAULT_LOCAL_KEK: ${CASEPAL_VAULT_LOCAL_KEK:?set in .env}
+      CASEPAL_VAULT_BLIND_MASTER_KEY: ${CASEPAL_VAULT_BLIND_MASTER_KEY:?set in .env}
+      CASEPAL_VAULT_TOKEN_PSEUDONYMIZER: ${CASEPAL_VAULT_TOKEN_PSEUDONYMIZER:?set in .env}
+      CASEPAL_VAULT_TOKEN_API: ${CASEPAL_VAULT_TOKEN_API:?set in .env}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  pseudonymizer:  # internal only
+    build: { context: ., dockerfile: services/pseudonymizer/Dockerfile }
+    environment:
+      <<: *local-secrets
+      CASEPAL_PSEUDO_AZURE_MODE: ${CASEPAL_PSEUDO_AZURE_MODE:-replay}
+      CASEPAL_PSEUDO_AZURE_ENDPOINT: ${CASEPAL_PSEUDO_AZURE_ENDPOINT:-}
+      CASEPAL_PSEUDO_VAULT_URL: http://vault:8000
+      CASEPAL_PSEUDO_VAULT_TOKEN: ${CASEPAL_VAULT_TOKEN_PSEUDONYMIZER}
+      CASEPAL_PSEUDO_TOKEN_API: ${CASEPAL_PSEUDO_TOKEN_API:?set in .env}
+    depends_on: [vault]
+
+  api:
+    build: { context: ., dockerfile: services/api/Dockerfile }
+    environment:
+      <<: *local-secrets
       CASEPAL_LLM_PROVIDER: ${CASEPAL_LLM_PROVIDER:-mock}
-      CASEPAL_RECEIPT_KEY: ${CASEPAL_RECEIPT_KEY:-}
       CASEPAL_AZURE_OPENAI_ENDPOINT: ${CASEPAL_AZURE_OPENAI_ENDPOINT:-}
       CASEPAL_AZURE_OPENAI_API_VERSION: ${CASEPAL_AZURE_OPENAI_API_VERSION:-2024-10-21}
       CASEPAL_AZURE_OPENAI_CHAT_DEPLOYMENT: ${CASEPAL_AZURE_OPENAI_CHAT_DEPLOYMENT:-}
       CASEPAL_AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${CASEPAL_AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
       CASEPAL_AZURE_OPENAI_API_KEY: ${CASEPAL_AZURE_OPENAI_API_KEY:-}
+      CASEPAL_APP_DATABASE_URL: postgresql+psycopg://casepal_app:${CASEPAL_APP_DB_PASSWORD}@postgres:5432/casepal_app
+      CASEPAL_PSEUDONYMIZER_URL: http://pseudonymizer:8000
+      CASEPAL_PSEUDONYMIZER_TOKEN: ${CASEPAL_PSEUDO_TOKEN_API}
+      CASEPAL_VAULT_URL: http://vault:8000
+      CASEPAL_VAULT_TOKEN: ${CASEPAL_VAULT_TOKEN_API}
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
+      pseudonymizer: { condition: service_started }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 10s

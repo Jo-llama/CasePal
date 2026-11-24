@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
-          enable-cache: true
+          enable-cache: true  # includes the pinned de_core_news_lg wheel
       - run: uv python install 3.12
       - run: uv sync --all-packages --frozen
       - name: Lint
@@ -28,11 +28,11 @@ jobs:
           uv run ruff format --check .
       - name: Type check
         run: uv run mypy
-      - name: Unit and architecture tests
+      - name: Unit, architecture and detector tests
         run: uv run pytest -m "not leak and not azure"
 
   leak-suite:
-    # Required check. Planted synthetic personal data must never reach the model (target: 0 leaks).
+    # Required check. Planted synthetic personal data must never reach the model or the logs.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,15 +41,53 @@ jobs:
           enable-cache: true
       - run: uv python install 3.12
       - run: uv sync --all-packages --frozen
-      - run: uv run pytest -m leak -v
+      - run: uv run pytest -m leak -v -s
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: leak-report
+          path: .data/leak-report.json  # synthetic corpus only
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      CASEPAL_VAULT_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/postgres
+      CASEPAL_APP_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - name: Vault migrations up/down/up
+        working-directory: services/vault
+        run: |
+          uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
+      - name: App migrations up/down/up
+        working-directory: services/api
+        run: |
+          uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
 
   docker:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [api, vault, pseudonymizer]
     steps:
       - uses: actions/checkout@v4
-      - name: Build api image
-        run: docker build -f services/api/Dockerfile -t casepal-api:ci .
-      - name: Smoke test
+      - name: Build ${{ matrix.service }} image
+        run: docker build -f services/${{ matrix.service }}/Dockerfile -t casepal-${{ matrix.service }}:ci .
+      - name: Smoke test api
+        if: matrix.service == 'api'
         run: |
           docker run -d --name api -p 8000:8000 casepal-api:ci
           for i in $(seq 1 20); do curl -fsS http://localhost:8000/healthz && exit 0; sleep 1; done

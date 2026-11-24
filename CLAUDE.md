@@ -13,8 +13,11 @@ Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code
   emitted. Never log message bodies, document text or exception messages.
 - Every requirement in brief §2 gets a test first; leak-suite scenarios go in `tests/leak/`.
 - Work milestone by milestone; stop after each one and report.
+- Pseudonymisation rules are config: `config/pii/policy.yaml` (keep-list), `config/generalisation.yaml`.
+- FastAPI modules with dependencies defined in closures must not use `from __future__ import annotations`.
 
 ## Commands (run inside WSL: `wsl.exe -e bash -lc 'cd ~/code/Jo-llama/CasePal && …'`)
 - `uv sync --all-packages`
-- `uv run pytest` / `uv run pytest -m leak`
+- `uv run pytest` / `uv run pytest -m leak` / `uv run pytest -m "not slow"`
+- Leak report (synthetic data only): `.data/leak-report.json` after a leak run
 - `uv run ruff check . && uv run ruff format --check . && uv run mypy`

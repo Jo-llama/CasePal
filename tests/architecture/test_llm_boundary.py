@@ -42,6 +42,7 @@ SEAL_ALLOWED: dict[str, tuple[str, ...]] = {
         "libs/casepal_core/src/casepal_core/sealed.py",
         "libs/casepal_core/tests/",
         "libs/casepal_llm/tests/",
+        "services/api/tests/",  # simulates pseudonymiser output at the gate
         "tests/leak/",
     ),
     "seal_model_output": (

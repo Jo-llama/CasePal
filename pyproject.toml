@@ -14,12 +14,16 @@ members = ["libs/*", "services/*"]
 casepal-core = { workspace = true }
 casepal-llm = { workspace = true }
 casepal-api = { workspace = true }
+casepal-vault = { workspace = true }
+casepal-pseudonymizer = { workspace = true }
 
 [dependency-groups]
 dev = [
     "casepal-core",
     "casepal-llm",
     "casepal-api",
+    "casepal-vault",
+    "casepal-pseudonymizer",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "httpx>=0.27",
@@ -36,7 +40,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PT"]
 ignore = ["RUF001", "RUF002", "RUF003"]  # German text contains umlauts and typographic quotes
 
 [tool.ruff.lint.isort]
-known-first-party = ["casepal_core", "casepal_llm", "casepal_api"]
+known-first-party = ["casepal_core", "casepal_llm", "casepal_api", "casepal_vault", "casepal_pseudo"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106"]
@@ -45,9 +49,25 @@ known-first-party = ["casepal_core", "casepal_llm", "casepal_api"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-mypy_path = ["libs/casepal_core/src", "libs/casepal_llm/src", "services/api/src"]
+mypy_path = [
+    "libs/casepal_core/src",
+    "libs/casepal_llm/src",
+    "services/api/src",
+    "services/vault/src",
+    "services/pseudonymizer/src",
+]
 explicit_package_bases = true
-files = ["libs/casepal_core/src", "libs/casepal_llm/src", "services/api/src"]
+files = [
+    "libs/casepal_core/src",
+    "libs/casepal_llm/src",
+    "services/api/src",
+    "services/vault/src",
+    "services/pseudonymizer/src",
+]
+
+[[tool.mypy.overrides]]
+module = ["presidio_analyzer.*", "spacy.*", "azure.ai.textanalytics.*", "yaml"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -57,4 +77,5 @@ addopts = "--import-mode=importlib -ra"
 markers = [
     "leak: leak test suite (planted personal data must never reach the model)",
     "azure: needs real Azure endpoints (nightly only)",
+    "slow: loads the German spaCy model",
 ]

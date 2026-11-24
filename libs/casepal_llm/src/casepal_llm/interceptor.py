@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from casepal_core.pii import GENERIC_ORG_WORDS
 from casepal_llm.backends.base import (
     Backend,
     WireChunk,
@@ -31,6 +32,8 @@ _TRANSLIT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
 _WS = re.compile(r"\s+")
 # Parts of company names that are not identifying on their own.
+# Words that do not identify anyone on their own (legal forms, generic company-name words such
+# as "Logistik"). A planted company name still counts as leaked if its distinctive word appears.
 _GENERIC_WORDS = {
     "gmbh",
     "mbh",
@@ -42,6 +45,7 @@ _GENERIC_WORDS = {
     "e.k.",
     "ug",
     "haftungsbeschraenkt",
+    *GENERIC_ORG_WORDS,
 }
 
 
