@@ -37,6 +37,12 @@ FORBIDDEN_STRINGS = ("openai.azure.com", "/chat/completions", "/embeddings", "ap
 
 # seal method -> path prefixes (relative to repo) allowed to call it
 SEAL_ALLOWED: dict[str, tuple[str, ...]] = {
+    "register_static": (
+        "libs/casepal_core/src/casepal_core/prompts.py",
+        "libs/casepal_core/tests/",
+        "services/api/src/casepal_api/agent/template_prompts.py",  # config/templates only
+        "services/api/tests/",
+    ),
     "seal_pseudonymised": (
         "services/pseudonymizer/",
         "libs/casepal_core/src/casepal_core/sealed.py",
@@ -136,6 +142,20 @@ def test_backends_only_used_inside_casepal_llm(path: Path) -> None:
         f"{_rel(path)}:{line} imports {module}"
         for module, line in _imports(tree)
         if _matches(module, "casepal_llm.backends")
+    ]
+    assert not violations, "\n".join(violations)
+
+
+@pytest.mark.parametrize("path", FILES, ids=_rel)
+def test_llm_test_doubles_only_in_tests(path: Path) -> None:
+    rel = _rel(path)
+    if "/tests/" in f"/{rel}" or rel == "conftest.py":
+        return
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    violations = [
+        f"{rel}:{line} imports {module}"
+        for module, line in _imports(tree)
+        if _matches(module, "casepal_llm.testing")
     ]
     assert not violations, "\n".join(violations)
 

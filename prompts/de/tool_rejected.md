@@ -1,0 +1,1 @@
+abgelehnt: ungültiger Schlüssel oder ungültige Werte

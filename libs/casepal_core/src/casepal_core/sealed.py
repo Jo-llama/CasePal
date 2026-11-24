@@ -79,6 +79,25 @@ class PublicLegalText(SealedText):
     PROVENANCE: ClassVar[Provenance] = Provenance.PUBLIC_LEGAL
 
 
+_BY_PROVENANCE: dict[str, type[SealedText]] = {
+    Provenance.PSEUDONYMISED.value: VerifiedPseudonymisedText,
+    Provenance.MODEL_OUTPUT.value: ModelOutput,
+    Provenance.PUBLIC_LEGAL.value: PublicLegalText,
+}
+
+
+def restore(provenance: str, text: str, scope: str, receipt: str) -> SealedText:
+    """Rebuild a sealed text from storage (text + receipt are persisted together).
+
+    This does not create trust: the LLM wrapper re-verifies the receipt, so a row changed in the
+    database is rejected at the boundary.
+    """
+    cls = _BY_PROVENANCE.get(provenance)
+    if cls is None:
+        raise ValueError("unknown provenance")
+    return cls(text, scope, receipt)
+
+
 class ReceiptKey:
     """Issues and verifies receipts. Hold one instance per process; never log it."""
 

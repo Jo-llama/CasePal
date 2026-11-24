@@ -7,7 +7,7 @@ WORKDIR /src
 COPY pyproject.toml uv.lock ./
 COPY libs ./libs
 COPY services ./services
-RUN uv sync --frozen --no-dev --package casepal-pseudonymizer
+RUN uv sync --frozen --no-dev --no-editable --package casepal-pseudonymizer
 
 FROM python:3.12-slim
 RUN useradd --uid 10001 --create-home casepal

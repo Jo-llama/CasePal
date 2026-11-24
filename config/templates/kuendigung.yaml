@@ -1,9 +1,93 @@
-# Case-type template (config, not code). M4 adds required facts, follow-up hints and the
-# document checklist.
+# Case-type template (config, not code). Facts to establish, follow-up hints, documents.
+# The agent may only record facts under these keys (plus "sonstiges" and
+# "rechtsfrage_mandant"). Values are free text; dates as TT.MM.JJJJ.
 id: kuendigung
-version: 1
+version: 2
 area_of_law: arbeitsrecht
 title:
   de: "Arbeitsrecht – Kündigung"
   en: "Employment law – dismissal"
   pl: "Prawo pracy – wypowiedzenie"
+
+limits:
+  max_rounds: 14            # agent questions before the summary is offered anyway
+  max_questions_per_turn: 2
+
+facts:
+  - key: zugang_datum
+    required: true
+    label: "Wann haben Sie die Kündigung erhalten (Zugang)?"
+    hint: "Genaues Datum. Wie zugegangen: persönlich übergeben, Briefkasten, Einschreiben? Bei Briefkasten: an welchem Tag lag sie dort?"
+  - key: kuendigung_form
+    required: true
+    label: "In welcher Form kam die Kündigung?"
+    hint: "Schriftlich mit Originalunterschrift, als Kopie/Scan, per E-Mail, WhatsApp oder nur mündlich?"
+  - key: unterzeichner
+    required: true
+    label: "Wer hat die Kündigung unterschrieben?"
+    hint: "Name/Funktion (Geschäftsführung, Personalabteilung, Vorgesetzte). War eine Vollmacht beigefügt?"
+  - key: kuendigungsart
+    required: true
+    label: "Welche Art von Kündigung?"
+    hint: "Ordentlich (mit Frist), fristlos/außerordentlich, Änderungskündigung? Zu welchem Datum soll das Arbeitsverhältnis enden?"
+  - key: beschaeftigt_seit
+    required: true
+    label: "Seit wann sind Sie im Betrieb beschäftigt?"
+    hint: "Beginn des Arbeitsverhältnisses; Unterbrechungen, Übernahme von einem früheren Arbeitgeber?"
+  - key: betriebsgroesse
+    required: true
+    label: "Wie viele Beschäftigte hat der Betrieb ungefähr?"
+    hint: "Ungefähre Zahl reicht; Teilzeitkräfte und Auszubildende mitzählen. Gemeint ist der Betrieb, nicht der Konzern."
+  - key: betriebsrat
+    required: true
+    label: "Gibt es einen Betriebsrat?"
+    hint: "Falls ja: Wissen Sie, ob er vor der Kündigung beteiligt wurde?"
+  - key: gruende
+    required: true
+    label: "Wurden Gründe für die Kündigung genannt?"
+    hint: "Welche, von wem, schriftlich oder mündlich? Nicht bewerten, nur festhalten."
+  - key: abmahnungen
+    required: true
+    label: "Gab es vorher Abmahnungen?"
+    hint: "Wann, weshalb, schriftlich? Haben Sie sie unterschrieben oder widersprochen?"
+  - key: sonderkuendigungsschutz
+    required: true
+    label: "Gibt es besondere Umstände (z. B. Schwangerschaft, Elternzeit, Schwerbehinderung/Gleichstellung, Betriebsratsamt)?"
+    hint: "Nur fragen, ob etwas davon zutrifft; Einzelheiten zur Gesundheit nicht erfragen."
+  - key: vertragsart
+    required: true
+    label: "Welche Art von Arbeitsvertrag haben Sie?"
+    hint: "Unbefristet/befristet, Vollzeit/Teilzeit, Probezeit noch nicht vorbei?"
+  - key: bruttogehalt
+    required: true
+    label: "Wie hoch ist Ihr monatliches Bruttogehalt ungefähr?"
+    hint: "Ungefährer Betrag; feste Zulagen erwähnen."
+  - key: abfindungsangebot
+    required: false
+    label: "Wurde Ihnen eine Abfindung oder ein Aufhebungsvertrag angeboten?"
+    hint: "Was genau, bis wann? Haben Sie schon etwas unterschrieben?"
+  - key: arbeitssuchend_gemeldet
+    required: false
+    label: "Haben Sie sich schon bei der Agentur für Arbeit arbeitsuchend gemeldet?"
+    hint: "Nur festhalten, nicht beraten."
+  - key: weitere_umstaende
+    required: false
+    label: "Gibt es sonst etwas, das Ihnen wichtig ist?"
+    hint: "Offene Frage zum Schluss."
+
+documents:
+  - key: kuendigungsschreiben
+    label: "Kündigungsschreiben (Vorder- und Rückseite, ggf. Umschlag)"
+    reason: "Damit Ihre Anwältin bzw. Ihr Anwalt Form, Unterschrift und Datum prüfen kann."
+  - key: arbeitsvertrag
+    label: "Arbeitsvertrag mit Änderungen"
+    reason: "Er enthält Kündigungsfristen und Vereinbarungen, die für Ihren Fall wichtig sein können."
+  - key: abmahnungen
+    label: "Abmahnungen (falls vorhanden)"
+    reason: "Um zu sehen, was Ihnen vorgeworfen wurde und wann."
+  - key: gehaltsabrechnungen
+    label: "Die letzten drei Gehaltsabrechnungen"
+    reason: "Sie belegen Gehalt und Beschäftigungsdauer."
+  - key: schriftverkehr
+    label: "Sonstiger Schriftverkehr zur Kündigung (E-Mails, Angebote)"
+    reason: "Falls es Angebote oder Fristen gibt, die beachtet werden müssen."

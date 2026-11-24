@@ -138,6 +138,70 @@ class ClientSession(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Message(Base):
+    """One chat message. ``text`` is pseudonymised (client) or model output (agent); ``receipt``
+    lets the LLM wrapper re-verify it when it is sent again as history. The client's raw text
+    lives only in the vault (raw_message, same id)."""
+
+    __tablename__ = "message"
+    __table_args__ = (UniqueConstraint("case_id", "seq", name="uq_message_case_seq"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    sender: Mapped[str] = mapped_column(String(8))  # client | agent
+    status: Mapped[str] = mapped_column(String(16))  # accepted | blocked_review
+    provenance: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    text: Mapped[str | None] = mapped_column(String, nullable=True)  # None while blocked
+    receipt: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Fact(Base):
+    """A fact for the lawyer, with provenance (brief §3). ``value`` is model output (extracted by
+    the agent) or pseudonymised text (corrected by the client); ``receipt`` as for messages."""
+
+    __tablename__ = "fact"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(64))
+    value: Mapped[str] = mapped_column(String)
+    value_provenance: Mapped[str] = mapped_column(String(16))
+    value_receipt: Mapped[str] = mapped_column(String(64))
+    certainty: Mapped[str] = mapped_column(String(16))  # sicher | vermutet | unbekannt
+    status: Mapped[str] = mapped_column(
+        String(16), default="proposed"
+    )  # proposed|corrected|confirmed
+    source_kind: Mapped[str] = mapped_column(String(16))  # message | document | client_correction
+    source_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    source_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    superseded_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class DocumentRequest(Base):
+    __tablename__ = "document_request"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    checklist_key: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | uploaded | declined
+    requested_in_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class SummaryConfirmation(Base):
+    __tablename__ = "summary_confirmation"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    invitation_id: Mapped[str] = mapped_column(String(36))
+    fact_ids: Mapped[list[str]] = mapped_column(JSON)  # exactly what the client confirmed
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class ReviewItem(Base):
     __tablename__ = "review_item"
 

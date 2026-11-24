@@ -158,7 +158,12 @@ def test_unusable_links_look_identical(
         clock.advance(days=7, seconds=1)
     elif case == "submitted":
         _login(client, notifier, invite)
-        assert client.post("/intake/submit", headers=H).status_code == 200
+        assert (
+            client.post(
+                "/intake/confirm", json={"fact_ids": [], "confirmed": True}, headers=H
+            ).status_code
+            == 200
+        )
     assert _start(client, token) == (404, {"detail": "link_invalid"})
 
 
@@ -252,9 +257,19 @@ def test_single_submission(
     client: TestClient, notifier: InMemoryNotifier, invite: Invite, auth: Auth
 ) -> None:
     _login(client, notifier, invite)
-    assert client.post("/intake/submit", headers=H).status_code == 200
+    assert (
+        client.post(
+            "/intake/confirm", json={"fact_ids": [], "confirmed": True}, headers=H
+        ).status_code
+        == 200
+    )
     assert client.get("/intake/session", headers=H).status_code == 401
-    assert client.post("/intake/submit", headers=H).status_code == 401
+    assert (
+        client.post(
+            "/intake/confirm", json={"fact_ids": [], "confirmed": True}, headers=H
+        ).status_code
+        == 401
+    )
     detail = client.get(f"/staff/cases/{invite.case_id}", headers=auth("lawyer-1", LAWYER)).json()
     assert detail["status"] == "submitted"
 

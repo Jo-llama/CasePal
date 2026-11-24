@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import httpx
 
@@ -45,6 +46,13 @@ class VaultHttpClient:
         return str(data["token"])
 
 
+@dataclass(frozen=True, slots=True)
+class TokenRef:
+    token: str
+    entity_type: str
+    role_label: str | None
+
+
 class VaultApiClient(VaultHttpClient):
     """Vault client for the api service (register, raw messages, reveal)."""
 
@@ -70,6 +78,40 @@ class VaultApiClient(VaultHttpClient):
 
     def store_raw_message(self, case_id: str, message_id: str, text: str) -> None:
         self._post(f"/v1/cases/{case_id}/raw-messages", {"message_id": message_id, "text": text})
+
+    def tokens(self, case_id: str) -> list[TokenRef]:
+        try:
+            response = self._http.get(f"/v1/cases/{case_id}/tokens")
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise VaultUnavailable(type(exc).__name__) from None
+        return [
+            TokenRef(str(t["token"]), str(t["entity_type"]), t.get("role_label"))
+            for t in response.json()["tokens"]
+        ]
+
+    def reveal(self, case_id: str, tokens: Sequence[str], principal: Principal) -> dict[str, str]:
+        data = self._post(
+            f"/v1/cases/{case_id}/reveal",
+            {
+                "tokens": list(tokens),
+                "principal": {"kind": principal.kind.value, "subject_id": principal.subject_id},
+            },
+        )
+        values = data["values"]
+        assert isinstance(values, dict)  # noqa: S101
+        return {str(k): str(v) for k, v in values.items()}
+
+    def read_raw_message(self, case_id: str, message_id: str, principal: Principal) -> str | None:
+        data = self._post(
+            f"/v1/cases/{case_id}/raw-messages/read",
+            {
+                "message_id": message_id,
+                "principal": {"kind": principal.kind.value, "subject_id": principal.subject_id},
+            },
+        )
+        text = data.get("text")
+        return None if text is None else str(text)
 
     def reveal_contact(self, case_id: str, token: str, *, purpose: str) -> str:
         data = self._post(

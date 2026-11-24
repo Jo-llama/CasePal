@@ -32,12 +32,27 @@ class PromptRegistry:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
         self._cache: dict[tuple[str, str], TrustedPrompt] = {}
+        self._static: dict[tuple[str, str], TrustedPrompt] = {}
+
+    def register_static(self, name: str, text: str, locale: str = "de") -> TrustedPrompt:
+        """Register text derived from *configuration files* at startup (e.g. a case-type
+        template rendered as instructions). Never call this with runtime or case data — the
+        architecture test limits who may call it."""
+        if not _NAME.fullmatch(name) or not _LOCALE.fullmatch(locale):
+            raise PromptNotFound("invalid prompt name or locale")
+        key = (name, locale)
+        existing = self._static.get(key)
+        if existing is not None and existing.text != text:
+            raise ValueError("static prompt already registered with different text")
+        prompt = TrustedPrompt(name, locale, text, hashlib.sha256(text.encode()).hexdigest())
+        self._static[key] = prompt
+        return prompt
 
     def get(self, name: str, locale: str = "de") -> TrustedPrompt:
         if not _NAME.fullmatch(name) or not _LOCALE.fullmatch(locale):
             raise PromptNotFound("invalid prompt name or locale")
         key = (name, locale)
-        cached = self._cache.get(key)
+        cached = self._static.get(key) or self._cache.get(key)
         if cached is not None:
             return cached
         path = (self._root / locale / f"{name}.md").resolve()

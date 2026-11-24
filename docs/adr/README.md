@@ -16,3 +16,5 @@
 - [ADR-0014: Azure Container Apps in a VNet](0014-hosting.md)
 - [ADR-0015: Scripted mock LLM](0015-mock-llm.md)
 - [ADR-0016: Single tenant; casepal is not the system of record](0016-system-of-record.md)
+- [ADR-0017: Receipts are stored with every text that may go back to the model](0017-persisted-receipts.md)
+- [ADR-0018: Deterministic summary, template-sourced explanations, two tools only](0018-intake-summary-and-tools.md)

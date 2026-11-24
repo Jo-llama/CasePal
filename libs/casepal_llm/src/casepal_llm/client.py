@@ -187,6 +187,23 @@ class LLMClient:
                 self._log_usage(request, result, started)
                 yield StreamDone(result)
 
+    def tool_arguments(self, call: ToolCall, case_id: str) -> dict[str, ModelOutput]:
+        """Parse a tool call's JSON arguments; every string field comes back sealed as
+        ModelOutput of this case (the model produced it). Non-string fields are rejected:
+        tool schemas in casepal only use strings. Raises ValueError on invalid input."""
+        import json
+
+        if type(call.arguments) is not ModelOutput or not self._receipts.verify(call.arguments):
+            raise ValueError("unsealed tool arguments")
+        if call.arguments.scope != case_id:
+            raise ValueError("case scope mismatch")
+        data = json.loads(call.arguments.text)
+        if not isinstance(data, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in data.items()
+        ):
+            raise ValueError("tool arguments must be an object of strings")
+        return {k: self._receipts.seal_model_output(v, case_id) for k, v in data.items()}
+
     async def embed(
         self,
         inputs: Sequence[VerifiedPseudonymisedText | PublicLegalText],

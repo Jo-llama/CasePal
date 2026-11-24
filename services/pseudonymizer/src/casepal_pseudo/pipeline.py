@@ -1,6 +1,6 @@
 """The pseudonymisation pipeline (brief §2, ADR-0003). Synchronous; fails closed.
 
-1. Neutralise brackets typed by the client (so nobody can forge a pseudonym token).
+1. Neutralise [ ] < > typed by the client (no forged tokens, no escaping the data block).
 2. Generalise quasi-identifiers (head counts, dates of birth).
 3. Dictionary match against the case vault (structured capture + earlier detections).
 4. Run every detector. Any detector unavailable → FailClosed(detector_unavailable).
@@ -38,6 +38,10 @@ from casepal_pseudo.detectors.base import DetectedSpan, Detector, DetectorUnavai
 from casepal_pseudo.generalise import generalise
 
 _log = get_logger("pseudonymizer")
+
+# Characters with structural meaning in prompts: "[" "]" form pseudonym tokens, "<" ">" the
+# <daten> block. Client text can therefore neither forge a token nor close the data block.
+_NEUTRALISE = str.maketrans({"[": "(", "]": ")", "<": "‹", ">": "›"})
 
 
 class VaultPort(Protocol):
@@ -142,7 +146,7 @@ class Pseudonymiser:
 
     def _run(self, case_id: str, text: str) -> Accepted | FailClosed:
         # 1. normalise and neutralise forged tokens
-        text = unicodedata.normalize("NFC", text).replace("[", "(").replace("]", ")")
+        text = unicodedata.normalize("NFC", text).translate(_NEUTRALISE)
         # 2. generalise
         generalised = generalise(text, self._generalisation, self._today())
         work = generalised.text

@@ -7,16 +7,10 @@ import pytest
 from casepal_core.sealed import ReceiptKey
 from casepal_pseudo.config import load_generalisation, load_keep_policy
 from casepal_pseudo.detectors.base import Detector
-from casepal_pseudo.detectors.presidio_de import PresidioDetector
 from casepal_pseudo.pipeline import Pseudonymiser
 from casepal_vault.store import VaultStore
 
 PseudonymiserFactory = Callable[[Sequence[Detector]], Pseudonymiser]
-
-
-@pytest.fixture(scope="session")
-def presidio() -> PresidioDetector:
-    return PresidioDetector()  # loads de_core_news_lg once per test session
 
 
 @pytest.fixture

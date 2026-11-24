@@ -14,7 +14,6 @@ from casepal_api.routes import intake, staff
 from casepal_api.services import Services, build_services
 from casepal_api.settings import ApiSettings
 from casepal_core.logging import configure_logging, get_logger
-from casepal_llm import build_llm_client
 
 _log = get_logger("api")
 
@@ -50,8 +49,8 @@ def create_app(settings: ApiSettings | None = None, services: Services | None = 
         openapi_url=None if settings.env.is_deployed else "/openapi.json",
     )
     app.state.settings = settings
-    app.state.llm = build_llm_client(settings)
     app.state.services = services or build_services(settings)
+    app.state.llm = app.state.services.llm
     app.include_router(staff.router)
     app.include_router(intake.router)
 

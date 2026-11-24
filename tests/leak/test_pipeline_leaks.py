@@ -68,11 +68,6 @@ class AsyncAdapter:
         return await asyncio.to_thread(self.inner.pseudonymise, case_id, text)
 
 
-@pytest.fixture(scope="module")
-def presidio() -> PresidioDetector:
-    return PresidioDetector()
-
-
 @pytest.fixture
 def review() -> SqlReviewQueue:
     engine = create_engine(

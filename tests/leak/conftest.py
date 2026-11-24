@@ -13,6 +13,7 @@ import pytest
 
 from casepal_llm import LLMClient
 from casepal_llm.interceptor import RecordingBackend
+from casepal_vault.policy import TrustedCallerPolicy
 
 
 @pytest.fixture
@@ -21,3 +22,9 @@ def leak_guard(
 ) -> Iterator[LLMClient]:
     yield llm
     recording.assert_no_leaks(planted)
+
+
+@pytest.fixture
+def access_policy() -> TrustedCallerPolicy:
+    """The interim policy the services run with until M8 (the api names the principal)."""
+    return TrustedCallerPolicy()

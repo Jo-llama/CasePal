@@ -6,15 +6,19 @@ WORKDIR /src
 COPY pyproject.toml uv.lock ./
 COPY libs ./libs
 COPY services ./services
-RUN uv sync --frozen --no-dev --package casepal-api
+RUN uv sync --frozen --no-dev --no-editable --package casepal-api
 
 FROM python:3.12-slim
 RUN useradd --uid 10001 --create-home casepal
 COPY --from=build /opt/venv /opt/venv
 COPY prompts /app/prompts
+COPY config/templates /app/config/templates
+COPY services/api/alembic.ini /app/alembic.ini
+COPY services/api/migrations /app/migrations
+WORKDIR /app
 ENV PATH=/opt/venv/bin:$PATH CASEPAL_PROMPTS_DIR=/app/prompts PYTHONUNBUFFERED=1
 USER casepal
 WORKDIR /app
 EXPOSE 8000
 # --no-access-log: uvicorn's access log prints full paths (which may contain link tokens).
-CMD ["uvicorn", "--factory", "casepal_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--proxy-headers"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn --factory casepal_api.main:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers"]

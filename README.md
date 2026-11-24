@@ -16,8 +16,9 @@ legal advice to the client (RDG).
 | M1 Skeleton, compose, CI, LLM wrapper + leak interceptor | done |
 | M2 Pseudonymiser, vault, fail-closed, leak suite v1 | done |
 | M3 Cases, secure links, OTP, intake entry app | done |
-| M4 Intake agent, Kündigung template, chat | next |
-| M5–M9 | see architecture.md |
+| M4 Intake agent, Kündigung template, chat, summary | done |
+| M5 Documents: scan, OCR, redaction | next |
+| M6–M9 | see architecture.md |
 
 ## Local development
 
@@ -59,7 +60,8 @@ deployment names in `.env`, then sign in with `az login` (managed identity / `De
 libs/casepal_core     settings, sealed text types, prompt registry, PII-safe logging
 libs/casepal_llm      the only place model calls are made; leak interceptor; mock backend
 services/api          FastAPI: staff API, client links/OTP/sessions, intake gate, review queue
-apps/intake-web       Next.js client intake (link entry, code, draft)
+apps/intake-web       Next.js client intake (link entry, code, chat, summary, confirmation)
+config/templates/     case-type templates (facts, hints, document checklist)
 services/vault        pseudonym vault: envelope encryption, blind index, reveal, shredding
 services/pseudonymizer  Presidio + de_core_news_lg + German recognisers, Azure PII (+ CI replay)
 config/               generalisation buckets, PII keep-list (config, not code)

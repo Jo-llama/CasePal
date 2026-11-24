@@ -61,6 +61,14 @@ def llm(recording: RecordingBackend, receipts: ReceiptKey, prompts: PromptRegist
     return LLMClient(backend=recording, receipts=receipts, prompts=prompts)
 
 
+@pytest.fixture(scope="session")
+def presidio() -> Any:
+    """One German spaCy/Presidio instance per test session (loading takes several seconds)."""
+    from casepal_pseudo.detectors.presidio_de import PresidioDetector
+
+    return PresidioDetector()
+
+
 # ---- vault ------------------------------------------------------------------------------
 
 

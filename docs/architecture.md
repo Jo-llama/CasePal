@@ -134,3 +134,19 @@ goes through the second channel to the contact stored in the vault (contact reve
   the public intake hostname (M9).
 - **CSP** still allows inline scripts (Next.js); a nonce-based CSP comes with M9 hardening.
 - **Vault trusts the API's principal claim** (`TrustedCallerPolicy`) until M8.
+
+## Status after M4 — intake agent
+
+One turn: client text → gate (raw to vault, pseudonymise, fail closed) → model with system prompt,
+template, current state (facts, open points, requested documents) and history → tool calls
+(`record_fact`, `request_document`, validated against the template) → answer streamed to the client
+over SSE, re-identified for the client's own view only. Stored texts keep their receipts
+(ADR-0017); summary, correction and confirmation follow ADR-0018.
+
+Known gaps:
+- **Documents** are requested but cannot be uploaded yet (M5); facts from documents follow in M5.
+- **Advice in model replies** is prevented by the system prompt only; measured by the eval set (M7).
+- **One API instance** assumed for per-case turn locking (an in-process lock); a database lock is
+  needed before scaling out (M9).
+- **EN/PL prompts and UI** fall back to German; translations follow.
+- **Deadline alerts** for the lawyer (§ 4 KSchG) are computed in M7 from the recorded dates.

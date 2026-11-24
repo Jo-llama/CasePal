@@ -10,14 +10,24 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from casepal_api.agent.agent import IntakeAgent
+from casepal_api.agent.template_prompts import register_all
 from casepal_api.auth import DenyAllAuthenticator, DevAuthenticator, StaffAuthenticator
-from casepal_api.db import Base
+from casepal_api.db import Base, SqlReviewQueue
+from casepal_api.gate import IntakeGate, PseudonymiserHttpClient, PseudonymiserPort
 from casepal_api.links import LinkService
 from casepal_api.notify import Notifier, OutboxDevNotifier, SmtpDevNotifier
 from casepal_api.settings import ApiSettings
 from casepal_api.templates import TemplateRegistry
 from casepal_core.pii import EntityType, RoleLabel
+from casepal_core.prompts import PromptRegistry
+from casepal_llm import LLMClient, build_llm_client
 from casepal_vault.policy import Principal
+
+
+class _HasToken(Protocol):
+    @property
+    def token(self) -> str: ...
 
 
 class ApiVault(Protocol):
@@ -39,6 +49,18 @@ class ApiVault(Protocol):
 
     def delete_draft(self, case_id: str, invitation_id: str) -> None: ...
 
+    def store_raw_message(self, case_id: str, message_id: str, text: str) -> None: ...
+
+    def read_raw_message(
+        self, case_id: str, message_id: str, principal: Principal
+    ) -> str | None: ...
+
+    def tokens(self, case_id: str) -> Sequence[_HasToken]: ...
+
+    def reveal(
+        self, case_id: str, tokens: Sequence[str], principal: Principal
+    ) -> dict[str, str]: ...
+
 
 @dataclass
 class Services:
@@ -49,6 +71,26 @@ class Services:
     authenticator: StaffAuthenticator
     links: LinkService
     templates: TemplateRegistry
+    prompts: PromptRegistry
+    llm: LLMClient
+    gate: IntakeGate
+    agent: IntakeAgent
+
+
+def wire_intake(
+    settings: ApiSettings,
+    sessions: sessionmaker[Session],
+    vault: ApiVault,
+    pseudonymiser: PseudonymiserPort,
+    templates: TemplateRegistry,
+    prompts: PromptRegistry,
+    llm: LLMClient,
+) -> tuple[IntakeGate, IntakeAgent]:
+    """Shared by production wiring and tests: one prompt registry for templates and the LLM."""
+    register_all(prompts, templates)
+    gate = IntakeGate(pseudonymiser, vault, SqlReviewQueue(sessions))
+    agent = IntakeAgent(sessions, gate, llm, prompts, templates, vault)
+    return gate, agent
 
 
 def build_services(settings: ApiSettings) -> Services:
@@ -75,6 +117,13 @@ def build_services(settings: ApiSettings) -> Services:
     authenticator: StaffAuthenticator = (
         DevAuthenticator(bytes.fromhex(key)) if key else DenyAllAuthenticator()
     )
+    templates = TemplateRegistry()
+    prompts = PromptRegistry(settings.prompts_dir)
+    llm = build_llm_client(settings, prompts=prompts)
+    pseudonymiser = PseudonymiserHttpClient(
+        settings.pseudonymizer_url, settings.pseudonymizer_token.get_secret_value()
+    )
+    gate, agent = wire_intake(settings, sessions, vault, pseudonymiser, templates, prompts, llm)
     return Services(
         settings=settings,
         sessions=sessions,
@@ -82,5 +131,9 @@ def build_services(settings: ApiSettings) -> Services:
         notifier=notifier,
         authenticator=authenticator,
         links=LinkService(sessions, settings, vault, notifier),
-        templates=TemplateRegistry(),
+        templates=templates,
+        prompts=prompts,
+        llm=llm,
+        gate=gate,
+        agent=agent,
     )

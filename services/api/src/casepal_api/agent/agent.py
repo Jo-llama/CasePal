@@ -1,0 +1,425 @@
+"""One intake turn: client message → gate → model (streamed) → tools → stored, re-identified.
+
+* The model only ever receives prompts, pseudonymised text and its own earlier output — all
+  restored from storage with their receipts and re-verified by the LLM wrapper.
+* Tool calls are validated against the template; anything else is rejected and never executed.
+* Re-identification happens only on the way to the client (and only for the client's own case).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from casepal_api.agent.reidentify import StreamReidentifier, reidentify
+from casepal_api.agent.template_prompts import CERTAINTIES
+from casepal_api.agent.tools import MAX_VALUE_CHARS, RECORD_FACT, REQUEST_DOCUMENT, tool_specs
+from casepal_api.db import Case, DocumentRequest, Fact, Message
+from casepal_api.gate import Blocked, IntakeGate
+from casepal_api.templates import CaseTemplate, TemplateRegistry
+from casepal_core.logging import get_logger
+from casepal_core.prompts import PromptRegistry, TrustedPrompt
+from casepal_core.sealed import ModelOutput, Provenance, restore
+from casepal_llm import (
+    ChatMessage,
+    ChatRequest,
+    LLMClient,
+    Part,
+    Role,
+    StreamDone,
+    TextDelta,
+    ToolCall,
+)
+from casepal_vault.policy import Principal, PrincipalKind
+
+_log = get_logger("agent")
+
+HISTORY_LIMIT = 40
+MAX_TOOL_ROUNDS = 3
+ACCUMULATING_KEYS = frozenset({"sonstiges", "rechtsfrage_mandant"})
+
+
+class _TokenInfo(Protocol):
+    @property
+    def token(self) -> str: ...
+
+
+class AgentVault(Protocol):
+    """What the agent needs from the vault for the client's view (sync; run in a thread)."""
+
+    def tokens(self, case_id: str) -> Sequence[_TokenInfo]: ...
+
+    def reveal(
+        self, case_id: str, tokens: Sequence[str], principal: Principal
+    ) -> dict[str, str]: ...
+
+
+# ---- events sent to the client ---------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Delta:
+    text: str  # re-identified
+
+
+@dataclass(frozen=True, slots=True)
+class MessageBlocked:
+    message_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentRequested:
+    key: str
+    label: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class TurnDone:
+    summary_ready: bool
+
+
+AgentEvent = Delta | MessageBlocked | DocumentRequested | TurnDone
+
+
+class IntakeAgent:
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        gate: IntakeGate,
+        llm: LLMClient,
+        prompts: PromptRegistry,
+        templates: TemplateRegistry,
+        vault: AgentVault,
+    ) -> None:
+        self._sessions = sessions
+        self._gate = gate
+        self._llm = llm
+        self._prompts = prompts
+        self._templates = templates
+        self._vault = vault
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    # ---- helpers ------------------------------------------------------------------------
+
+    def template_for(self, case_id: str) -> CaseTemplate:
+        with self._sessions() as s:
+            case = s.get(Case, case_id)
+        template = self._templates.get(case.template_id) if case else None
+        if template is None:
+            raise LookupError("case or template not found")
+        return template
+
+    def _p(self, name: str) -> TrustedPrompt:
+        return self._prompts.get(name)
+
+    def _next_seq(self, s: Session, case_id: str) -> int:
+        return (
+            int(
+                s.scalar(
+                    select(func.coalesce(func.max(Message.seq), 0)).where(
+                        Message.case_id == case_id
+                    )
+                )
+                or 0
+            )
+            + 1
+        )
+
+    def current_facts(self, case_id: str) -> list[Fact]:
+        with self._sessions() as s:
+            return list(
+                s.scalars(
+                    select(Fact)
+                    .where(Fact.case_id == case_id, Fact.superseded_by.is_(None))
+                    .order_by(Fact.created_at)
+                )
+            )
+
+    def summary_ready(self, case_id: str, template: CaseTemplate) -> bool:
+        have = {f.key for f in self.current_facts(case_id)}
+        if all(k in have for k in template.required_keys):
+            return True
+        return self._agent_rounds(case_id) >= template.max_rounds
+
+    def _agent_rounds(self, case_id: str) -> int:
+        with self._sessions() as s:
+            return int(
+                s.scalar(
+                    select(func.count())
+                    .select_from(Message)
+                    .where(Message.case_id == case_id, Message.sender == "agent")
+                )
+                or 0
+            )
+
+    async def client_mapping(self, case_id: str, invitation_id: str) -> dict[str, str]:
+        """Real values for the client's own view (audited in the vault)."""
+        infos = await asyncio.to_thread(self._vault.tokens, case_id)
+        tokens = [str(i.token) for i in infos]
+        if not tokens:
+            return {}
+        principal = Principal(PrincipalKind.CLIENT_SESSION, invitation_id)
+        return await asyncio.to_thread(self._vault.reveal, case_id, tokens, principal)
+
+    # ---- request building ---------------------------------------------------------------
+
+    def _state_message(self, case_id: str, template: CaseTemplate) -> ChatMessage:
+        parts: list[Part] = [self._p("state_facts_header")]
+        facts = self.current_facts(case_id)
+        sep, nl = self._p("separator"), self._p("newline")
+        if not facts:
+            parts += [self._p("none"), nl]
+        for f in facts:
+            value = restore(f.value_provenance, f.value, case_id, f.value_receipt)
+            parts += [
+                self._p(f"fact_key/{template.id}/{f.key}"),
+                sep,
+                self._p(f"certainty/{f.certainty}"),
+                sep,
+                value,  # type: ignore[list-item]  # verified by the wrapper
+                nl,
+            ]
+        have = {f.key for f in facts}
+        missing = [k for k in template.required_keys if k not in have]
+        parts.append(self._p("state_open_header"))
+        parts += [p for k in missing for p in (self._p(f"fact_key/{template.id}/{k}"), nl)] or [
+            self._p("none"),
+            nl,
+        ]
+        with self._sessions() as s:
+            requested = list(
+                s.scalars(
+                    select(DocumentRequest.checklist_key).where(DocumentRequest.case_id == case_id)
+                )
+            )
+        parts.append(self._p("state_documents_header"))
+        parts += [self._p(f"doc/{template.id}/{k}") for k in requested] or [self._p("none"), nl]
+        if self._agent_rounds(case_id) >= template.max_rounds:
+            parts.append(self._p("state_rounds_exhausted"))
+        return ChatMessage(Role.SYSTEM, tuple(parts))
+
+    def _history(self, case_id: str) -> list[ChatMessage]:
+        with self._sessions() as s:
+            rows = list(
+                s.scalars(
+                    select(Message)
+                    .where(Message.case_id == case_id, Message.status == "accepted")
+                    .order_by(Message.seq.desc())
+                    .limit(HISTORY_LIMIT)
+                )
+            )[::-1]
+        out: list[ChatMessage] = []
+        for m in rows:
+            if m.text is None or m.receipt is None or m.provenance is None:
+                continue
+            sealed = restore(m.provenance, m.text, case_id, m.receipt)
+            if m.sender == "client":
+                parts: tuple[Part, ...] = (
+                    self._p("data_block_open"),
+                    sealed,
+                    self._p("data_block_close"),
+                )  # type: ignore[assignment]
+                out.append(ChatMessage(Role.USER, parts))
+            else:
+                out.append(ChatMessage(Role.ASSISTANT, (sealed,)))  # type: ignore[arg-type]
+        return out
+
+    def _request(
+        self,
+        case_id: str,
+        template: CaseTemplate,
+        history: list[ChatMessage],
+        pending: list[ChatMessage],
+    ) -> ChatRequest:
+        """State is rebuilt every round (new facts); history is fixed at the start of the turn and
+        this turn's model rounds travel as ``pending`` (so nothing is sent twice)."""
+        system = ChatMessage(
+            Role.SYSTEM, (self._p("intake_system"), self._p(f"template/{template.id}"))
+        )
+        return ChatRequest(
+            case_id=case_id,
+            purpose="intake_turn",
+            messages=(system, self._state_message(case_id, template), *history, *pending),
+            tools=tool_specs(template, self._prompts),
+            max_output_tokens=800,
+        )
+
+    # ---- tools --------------------------------------------------------------------------
+
+    def _run_tool(
+        self, case_id: str, template: CaseTemplate, call: ToolCall, message_id: str
+    ) -> tuple[bool, DocumentRequested | None]:
+        try:
+            args = self._llm.tool_arguments(call, case_id)
+        except ValueError:
+            return False, None
+        if call.name == RECORD_FACT:
+            return self._record_fact(case_id, template, args, message_id), None
+        if call.name == REQUEST_DOCUMENT:
+            return self._request_document(case_id, template, args, message_id)
+        return False, None  # unknown tool: never executed
+
+    def _record_fact(
+        self, case_id: str, template: CaseTemplate, args: Mapping[str, ModelOutput], message_id: str
+    ) -> bool:
+        if set(args) != {"key", "value", "certainty"}:
+            return False
+        key, value, certainty = args["key"].text, args["value"], args["certainty"].text
+        if key not in template.fact_keys or certainty not in CERTAINTIES:
+            return False
+        if not value.text.strip() or len(value.text) > MAX_VALUE_CHARS:
+            return False
+        with self._sessions.begin() as s:
+            fact = Fact(
+                case_id=case_id,
+                key=key,
+                value=value.text,
+                value_provenance=Provenance.MODEL_OUTPUT.value,
+                value_receipt=value.receipt,
+                certainty=certainty,
+                source_kind="message",
+                source_message_id=message_id,
+            )
+            s.add(fact)
+            s.flush()
+            if key not in ACCUMULATING_KEYS:
+                for old in s.scalars(
+                    select(Fact).where(
+                        Fact.case_id == case_id,
+                        Fact.key == key,
+                        Fact.superseded_by.is_(None),
+                        Fact.id != fact.id,
+                    )
+                ):
+                    old.superseded_by = fact.id
+        _log.info("fact.recorded", case_id=case_id, message_id=message_id, status=key)
+        return True
+
+    def _request_document(
+        self, case_id: str, template: CaseTemplate, args: Mapping[str, ModelOutput], message_id: str
+    ) -> tuple[bool, DocumentRequested | None]:
+        if set(args) != {"checklist_key"}:
+            return False, None
+        spec = template.document(args["checklist_key"].text)
+        if spec is None:
+            return False, None
+        with self._sessions.begin() as s:
+            exists = s.scalar(
+                select(DocumentRequest).where(
+                    DocumentRequest.case_id == case_id, DocumentRequest.checklist_key == spec.key
+                )
+            )
+            if exists is None:
+                s.add(
+                    DocumentRequest(
+                        case_id=case_id, checklist_key=spec.key, requested_in_message_id=message_id
+                    )
+                )
+        _log.info("document.requested", case_id=case_id, message_id=message_id, status=spec.key)
+        # The explanation shown to the client comes from the template, not from the model.
+        return True, DocumentRequested(spec.key, spec.label, spec.reason)
+
+    # ---- the turn -----------------------------------------------------------------------
+
+    async def turn(self, case_id: str, invitation_id: str, text: str) -> AsyncIterator[AgentEvent]:
+        lock = self._locks.setdefault(case_id, asyncio.Lock())
+        async with lock:
+            async for event in self._turn(case_id, invitation_id, text):
+                yield event
+
+    async def _turn(self, case_id: str, invitation_id: str, text: str) -> AsyncIterator[AgentEvent]:
+        template = self.template_for(case_id)
+        message_id = str(uuid.uuid4())
+        outcome = await self._gate.admit(case_id, message_id, text)
+        with self._sessions.begin() as s:
+            seq = self._next_seq(s, case_id)
+            if isinstance(outcome, Blocked):
+                s.add(
+                    Message(
+                        id=message_id,
+                        case_id=case_id,
+                        seq=seq,
+                        sender="client",
+                        status="blocked_review",
+                    )
+                )
+            else:
+                s.add(
+                    Message(
+                        id=message_id,
+                        case_id=case_id,
+                        seq=seq,
+                        sender="client",
+                        status="accepted",
+                        provenance=Provenance.PSEUDONYMISED.value,
+                        text=outcome.content.text,
+                        receipt=outcome.content.receipt,
+                    )
+                )
+        if isinstance(outcome, Blocked):
+            # Fail closed: no model call. The client sees a neutral notice.
+            yield MessageBlocked(outcome.message_key)
+            yield TurnDone(self.summary_ready(case_id, template))
+            return
+
+        mapping = await self.client_mapping(case_id, invitation_id)
+        history = self._history(case_id)
+        pending: list[ChatMessage] = []
+        for _ in range(MAX_TOOL_ROUNDS):
+            stream = StreamReidentifier(mapping)
+            result = None
+            request = self._request(case_id, template, history, pending)
+            async for event in self._llm.stream(request):
+                if isinstance(event, TextDelta):
+                    visible = stream.feed(event.text.text)
+                    if visible:
+                        yield Delta(visible)
+                elif isinstance(event, StreamDone):
+                    result = event.result
+            rest = stream.flush()
+            if rest:
+                yield Delta(rest)
+            if result is None:
+                break
+            if result.content.text.strip():
+                with self._sessions.begin() as s:
+                    s.add(
+                        Message(
+                            case_id=case_id,
+                            seq=self._next_seq(s, case_id),
+                            sender="agent",
+                            status="accepted",
+                            provenance=Provenance.MODEL_OUTPUT.value,
+                            text=result.content.text,
+                            receipt=result.content.receipt,
+                        )
+                    )
+            if not result.tool_calls:
+                break
+            pending.append(
+                ChatMessage(Role.ASSISTANT, (result.content,), tool_calls=result.tool_calls)
+            )
+            for call in result.tool_calls:
+                ok, doc = self._run_tool(case_id, template, call, message_id)
+                if doc is not None:
+                    yield doc
+                pending.append(
+                    ChatMessage(
+                        Role.TOOL,
+                        (self._p("tool_ok" if ok else "tool_rejected"),),
+                        tool_call_id=call.id,
+                    )
+                )
+        yield TurnDone(self.summary_ready(case_id, template))
+
+    # ---- client view --------------------------------------------------------------------
+
+    def reidentify(self, text: str, mapping: Mapping[str, str]) -> str:
+        return reidentify(text, mapping)

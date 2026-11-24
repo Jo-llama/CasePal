@@ -31,9 +31,10 @@ def build_llm_client(
     *,
     receipts: ReceiptKey | None = None,
     backend: Backend | None = None,
+    prompts: PromptRegistry | None = None,
 ) -> LLMClient:
     return LLMClient(
         backend=backend or build_backend(settings),
         receipts=receipts or ReceiptKey(settings.receipt_key_bytes()),
-        prompts=PromptRegistry(settings.prompts_dir),
+        prompts=prompts or PromptRegistry(settings.prompts_dir),
     )
