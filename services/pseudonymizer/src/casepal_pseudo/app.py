@@ -1,7 +1,6 @@
 # FastAPI resolves dependency annotations at runtime: no "from __future__ import annotations".
 """Pseudonymiser HTTP service (internal). Only the api may call it."""
 
-import hmac
 from pathlib import Path
 from typing import Annotated
 
@@ -12,6 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from casepal_core.logging import configure_logging
 from casepal_core.pii import Accepted
 from casepal_core.sealed import ReceiptKey
+from casepal_core.service_auth import CallerUnknown, build_callers, token_source
 from casepal_core.settings import Environment
 from casepal_pseudo.config import load_generalisation, load_keep_policy
 from casepal_pseudo.detectors.base import Detector
@@ -32,7 +32,16 @@ class PseudoSettings(BaseSettings):
     )
     vault_url: str = "http://vault:8000"
     vault_token: SecretStr = SecretStr("")
+    vault_scope: str = ""  # Azure: e.g. api://casepal-vault/.default (managed identity)
     token_api: SecretStr = SecretStr("")
+    # Callers (ADR-0023): static token locally, the api's managed identity in Azure.
+    service_auth: str = Field(default="static", validation_alias="CASEPAL_SERVICE_AUTH")
+    entra_tenant_id: str = Field(default="", validation_alias="CASEPAL_ENTRA_TENANT_ID")
+    audience: str = ""  # CASEPAL_PSEUDO_AUDIENCE, e.g. api://casepal-pseudonymizer
+    callers: str = ""  # CASEPAL_PSEUDO_CALLERS: "api=<object id>"
+    managed_identity_client_id: str = Field(
+        default="", validation_alias="CASEPAL_MANAGED_IDENTITY_CLIENT_ID"
+    )
 
 
 def build_detectors(settings: PseudoSettings) -> list[Detector]:
@@ -68,12 +77,21 @@ class PseudonymiseIn(BaseModel):
 def create_app(pseudonymiser: Pseudonymiser, settings: PseudoSettings) -> FastAPI:
     configure_logging()
     app = FastAPI(title="casepal-pseudonymizer", docs_url=None, redoc_url=None, openapi_url=None)
-    api_token = settings.token_api.get_secret_value()
+    resolver = build_callers(
+        settings.service_auth,
+        static_tokens={"api": settings.token_api.get_secret_value()},
+        tenant_id=settings.entra_tenant_id,
+        audience=settings.audience,
+        callers=settings.callers,
+        deployed=settings.env.is_deployed,
+    )
 
     def caller(authorization: Annotated[str, Header()] = "") -> None:
-        presented = authorization.removeprefix("Bearer ").strip()
-        if not (api_token and presented and hmac.compare_digest(presented, api_token)):
-            raise HTTPException(status_code=401)
+        try:
+            if resolver.caller(authorization.removeprefix("Bearer ").strip()) != "api":
+                raise CallerUnknown
+        except CallerUnknown:
+            raise HTTPException(status_code=401) from None
 
     @app.get("/healthz")
     def healthz() -> dict[str, object]:
@@ -114,5 +132,12 @@ def app() -> FastAPI:  # uvicorn --factory casepal_pseudo.app:app
     from casepal_vault.client import VaultHttpClient
 
     settings = PseudoSettings()
-    vault = VaultHttpClient(settings.vault_url, settings.vault_token.get_secret_value())
+    vault = VaultHttpClient(
+        settings.vault_url,
+        token_source(
+            settings.vault_token.get_secret_value(),
+            scope=settings.vault_scope,
+            client_id=settings.managed_identity_client_id,
+        ),
+    )
     return create_app(build_pseudonymiser(settings, vault), settings)

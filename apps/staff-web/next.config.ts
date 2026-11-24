@@ -1,24 +1,10 @@
 import type { NextConfig } from "next";
 
 const apiUrl = process.env.CASEPAL_API_URL ?? "http://localhost:8000";
-const dev = process.env.NODE_ENV !== "production";
 
 // Staff panel (ADR-0007): separate app and hostname, Entra ID only. Strict headers; a nonce-based
-// script CSP replaces 'unsafe-inline' with the deployment hardening in M9.
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "frame-src 'self' blob:",
-  // MSAL talks to Entra ID from the browser (authorize redirect, token endpoint).
-  "connect-src 'self' https://login.microsoftonline.com",
-  "frame-ancestors 'none'",
-  "form-action 'self' https://login.microsoftonline.com",
-  "base-uri 'none'",
-  "object-src 'none'",
-].join("; ");
 
+// Content-Security-Policy with a per-request nonce is set in src/proxy.ts (ADR-0023).
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   output: "standalone",
@@ -34,7 +20,6 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: csp },
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },

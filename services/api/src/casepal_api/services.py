@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from casepal_api.agent.agent import IntakeAgent
+from casepal_api.agent.locks import CaseLocks, PostgresCaseLocks
 from casepal_api.agent.template_prompts import register_all
 from casepal_api.analysis.deadlines import RECEIPT_KEY, DeadlineWatch
 from casepal_api.analysis.engine import AnalysisEngine
@@ -40,12 +41,18 @@ from casepal_core.audit import SqlAuditLog
 from casepal_core.pii import EntityType, RoleLabel
 from casepal_core.prompts import PromptRegistry
 from casepal_core.sealed import ReceiptKey
+from casepal_core.service_auth import database_engine, token_source
 from casepal_core.settings import LLMProvider
 from casepal_core.staff_tokens import build_verifier
 from casepal_docs.blobstore import AzureBlobStore, BlobStore, InMemoryBlobStore
-from casepal_docs.extract import TesseractOcr
+from casepal_docs.extract import AzureDocumentIntelligenceOcr, OcrEngine, TesseractOcr
 from casepal_docs.processor import DocumentProcessor
-from casepal_docs.scanner import ClamAVScanner, MalwareScanner, StubScanner
+from casepal_docs.scanner import (
+    ClamAVScanner,
+    DefenderQuarantineScanner,
+    MalwareScanner,
+    StubScanner,
+)
 from casepal_legal.index.base import SearchIndex
 from casepal_llm import LLMClient, build_llm_client
 from casepal_vault.policy import Principal
@@ -145,11 +152,14 @@ def wire_intake(
     llm: LLMClient,
     *,
     on_fact: Callable[[str, str], object] | None = None,
+    locks: CaseLocks | None = None,
 ) -> tuple[IntakeGate, IntakeAgent]:
     """Shared by production wiring and tests: one prompt registry for templates and the LLM."""
     register_all(prompts, templates)
     gate = IntakeGate(pseudonymiser, vault, SqlReviewQueue(sessions))
-    agent = IntakeAgent(sessions, gate, llm, prompts, templates, vault, on_fact=on_fact)
+    agent = IntakeAgent(
+        sessions, gate, llm, prompts, templates, vault, on_fact=on_fact, locks=locks
+    )
     return gate, agent
 
 
@@ -168,20 +178,24 @@ def build_services(settings: ApiSettings) -> Services:
         engine = create_engine(url, poolclass=StaticPool, connect_args={"check_same_thread": False})
         Base.metadata.create_all(engine)  # ad-hoc local runs; Postgres uses Alembic
     else:
-        engine = create_engine(url, pool_pre_ping=True)
+        engine = database_engine(
+            url,
+            entra=settings.database_entra_auth,
+            client_id=settings.managed_identity_client_id,
+        )
     sessions = sessionmaker(engine, expire_on_commit=False)
 
     from casepal_vault.client import VaultApiClient
 
-    vault = VaultApiClient(settings.vault_url, settings.vault_token.get_secret_value())
-    if settings.env.is_deployed:
-        # M8: Entra ID authenticator; M9: Azure Communication Services notifier.
-        raise NotImplementedError("deployed staff auth and notifications arrive in M8/M9")
-    notifier: Notifier = (
-        OutboxDevNotifier(settings.outbox_dir)
-        if settings.notifier == "outbox"
-        else SmtpDevNotifier(settings.smtp_host, settings.smtp_port, settings.notify_from)
+    vault = VaultApiClient(
+        settings.vault_url,
+        token_source(
+            settings.vault_token.get_secret_value(),
+            scope=settings.vault_scope,
+            client_id=settings.managed_identity_client_id,
+        ),
     )
+    notifier = build_notifier(settings)
     verifier = build_verifier(
         settings.staff_auth,
         dev_key_hex=settings.dev_auth_key.get_secret_value(),
@@ -198,7 +212,12 @@ def build_services(settings: ApiSettings) -> Services:
     receipts = ReceiptKey(settings.receipt_key_bytes())  # one key: wrapper and retriever
     llm = build_llm_client(settings, prompts=prompts, receipts=receipts)
     pseudonymiser = PseudonymiserHttpClient(
-        settings.pseudonymizer_url, settings.pseudonymizer_token.get_secret_value()
+        settings.pseudonymizer_url,
+        token_source(
+            settings.pseudonymizer_token.get_secret_value(),
+            scope=settings.pseudonymizer_scope,
+            client_id=settings.managed_identity_client_id,
+        ),
     )
     watch = DeadlineWatch(sessions)
     gate, agent = wire_intake(
@@ -210,6 +229,7 @@ def build_services(settings: ApiSettings) -> Services:
         prompts,
         llm,
         on_fact=deadline_hook(watch),
+        locks=None if url.startswith("sqlite") else PostgresCaseLocks(engine),
     )
     analysis = wire_analysis(
         sessions,
@@ -278,18 +298,57 @@ def build_analysis_jobs(settings: ApiSettings, engine: AnalysisEngine) -> Analys
 def _blob_store(settings: ApiSettings) -> BlobStore:
     conn = settings.blob_connection_string.get_secret_value()
     if conn or settings.blob_account_url:
-        store = AzureBlobStore(connection_string=conn, account_url=settings.blob_account_url)
+        store = AzureBlobStore(
+            connection_string=conn,
+            account_url=settings.blob_account_url,
+            managed_identity_client_id=settings.managed_identity_client_id,
+        )
         if conn:
             store.ensure_containers()  # Azurite; deployed containers come from Bicep (M9)
         return store
     return InMemoryBlobStore()  # ad-hoc runs only
 
 
+def build_notifier(settings: ApiSettings) -> Notifier:
+    if settings.notifier == "acs":
+        from casepal_api.notify import AcsNotifier
+
+        return AcsNotifier(
+            settings.acs_endpoint,
+            token_source(
+                "", scope=AcsNotifier.SCOPE, client_id=settings.managed_identity_client_id
+            ),
+            email_sender=settings.acs_email_sender,
+            sms_sender=settings.acs_sms_sender,
+        )
+    if settings.notifier == "outbox":
+        return OutboxDevNotifier(settings.outbox_dir)
+    return SmtpDevNotifier(settings.smtp_host, settings.smtp_port, settings.notify_from)
+
+
 def build_processor(settings: ApiSettings, pseudonymiser: PseudonymiserPort) -> DocumentProcessor:
-    scanner: MalwareScanner = (
-        ClamAVScanner(settings.clamav_host) if settings.scanner == "clamav" else StubScanner()
-    )
-    ocr = TesseractOcr() if settings.ocr == "tesseract" else None
+    scanner: MalwareScanner
+    if settings.scanner == "defender":
+        store = _blob_store(settings)
+        if not isinstance(store, AzureBlobStore):
+            raise ValueError("defender scanning needs Azure Blob Storage")
+        scanner = DefenderQuarantineScanner(store)
+    elif settings.scanner == "clamav":
+        scanner = ClamAVScanner(settings.clamav_host)
+    else:
+        scanner = StubScanner()
+    ocr: OcrEngine | None = None
+    if settings.ocr == "tesseract":
+        ocr = TesseractOcr()
+    elif settings.ocr == "azure_di":
+        ocr = AzureDocumentIntelligenceOcr(
+            settings.document_intelligence_endpoint,
+            token_source(
+                "",
+                scope=AzureDocumentIntelligenceOcr.SCOPE,
+                client_id=settings.managed_identity_client_id,
+            ),
+        )
     return DocumentProcessor(scanner, ocr, pseudonymiser.pseudonymise)
 
 

@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     azure_openai_api_version: str = "2024-10-21"
     azure_openai_chat_deployment: str = ""
     azure_openai_embedding_deployment: str = ""
+    # Azure (ADR-0023): user-assigned managed identity of this container; Postgres via Entra.
+    managed_identity_client_id: str = ""
+    database_entra_auth: bool = False
     # One dimension for the embedding model and the legal index (pgvector / Azure AI Search).
     embedding_dim: int = Field(default=1536, ge=8, le=2000)
     # Local convenience only; refused in deployed environments (managed identity there).

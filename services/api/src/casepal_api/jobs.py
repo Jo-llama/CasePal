@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import procrastinate
 
@@ -24,7 +24,31 @@ def _conninfo() -> str:
     return url.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
-app = procrastinate.App(connector=procrastinate.PsycopgConnector(conninfo=_conninfo()))
+def _connector() -> procrastinate.PsycopgConnector:
+    """Azure: Postgres with Entra ID — every new pooled connection gets a fresh token of the
+    managed identity as password (tokens expire after about an hour)."""
+    if os.environ.get("CASEPAL_DATABASE_ENTRA_AUTH", "").lower() not in ("1", "true", "yes"):
+        return procrastinate.PsycopgConnector(conninfo=_conninfo())
+    import psycopg
+
+    from casepal_core.service_auth import POSTGRES_SCOPE, ManagedIdentityToken
+
+    token = ManagedIdentityToken(
+        POSTGRES_SCOPE, os.environ.get("CASEPAL_MANAGED_IDENTITY_CLIENT_ID") or None
+    )
+
+    class EntraConnection(psycopg.AsyncConnection):
+        @classmethod
+        async def connect(cls, conninfo: str = "", **kwargs: Any):  # type: ignore[no-untyped-def]
+            kwargs["password"] = token()
+            return await super().connect(conninfo, **kwargs)
+
+    return procrastinate.PsycopgConnector(
+        conninfo=_conninfo(), connection_class=EntraConnection, max_lifetime=1800
+    )
+
+
+app = procrastinate.App(connector=_connector())
 
 
 @lru_cache(maxsize=1)

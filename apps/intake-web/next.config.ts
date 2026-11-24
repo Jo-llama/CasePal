@@ -1,25 +1,11 @@
 import type { NextConfig } from "next";
 
 const apiUrl = process.env.CASEPAL_API_URL ?? "http://localhost:8000";
-const dev = process.env.NODE_ENV !== "production";
 
-// Strict defaults for a page that handles personal data. A nonce-based script CSP replaces
-// 'unsafe-inline' with the deployment hardening in M9.
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "connect-src 'self'",
-  "frame-ancestors 'none'",
-  "form-action 'self'",
-  "base-uri 'none'",
-  "object-src 'none'",
-].join("; ");
-
+// Content-Security-Policy with a per-request nonce is set in src/proxy.ts (ADR-0023).
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
+  // No cacheComponents / partial prerendering: a prerendered shell could not carry the
+  // per-request CSP nonce. Every page is rendered per request (ADR-0023).
   poweredByHeader: false,
   output: "standalone",
   async rewrites() {
@@ -31,7 +17,6 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: csp },
           // The link token lives in the URL fragment; never leak any URL to third parties.
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Content-Type-Options", value: "nosniff" },

@@ -11,9 +11,11 @@ word boxes — which is how pseudonymised ranges become redaction boxes.
 from __future__ import annotations
 
 import io
+import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from PIL import Image, ImageOps
 
@@ -85,6 +87,91 @@ class TesseractOcr:
             line = data["block_num"][i] * 10_000 + data["par_num"][i] * 100 + data["line_num"][i]
             words.append(OcrWord(str(text), (x, y, x + w, y + h), line))
         return words
+
+
+class AzureDocumentIntelligenceOcr:
+    """Azure AI Document Intelligence, ``prebuilt-read`` (ADR-0023). Same interface as Tesseract:
+    words with pixel boxes and line numbers. The page image goes to the firm's own resource in
+    Germany West Central (private endpoint); the model never sees it.
+    """
+
+    name = "azure_document_intelligence"
+    API_VERSION = "2024-11-30"
+    SCOPE = "https://cognitiveservices.azure.com/.default"
+
+    def __init__(
+        self,
+        endpoint: str,
+        token: Callable[[], str],
+        *,
+        transport: Any = None,
+        timeout: float = 120.0,
+        interval: float = 1.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        import httpx
+
+        self._endpoint = endpoint.rstrip("/")
+        self._token = token
+        self._http = httpx.Client(transport=transport, timeout=30.0)
+        self._timeout = timeout
+        self._interval = interval
+        self._sleep = sleep
+
+    def ocr(self, image: Image.Image) -> list[OcrWord]:
+        import httpx
+
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        headers = {"Authorization": f"Bearer {self._token()}"}
+        try:
+            started = self._http.post(
+                f"{self._endpoint}/documentintelligence/documentModels/prebuilt-read:analyze",
+                params={"api-version": self.API_VERSION},
+                content=buffer.getvalue(),
+                headers={**headers, "Content-Type": "image/png"},
+            )
+            if started.status_code != 202 or "operation-location" not in started.headers:
+                raise ExtractionError("ocr_unavailable")
+            location = started.headers["operation-location"]
+            waited = 0.0
+            while True:
+                result = self._http.get(location, headers=headers).json()
+                status = result.get("status")
+                if status == "succeeded":
+                    return words_from_read_result(result)
+                if status in ("failed", "canceled") or waited >= self._timeout:
+                    raise ExtractionError("ocr_unavailable")
+                self._sleep(self._interval)
+                waited += self._interval
+        except httpx.HTTPError as exc:
+            raise ExtractionError("ocr_unavailable") from exc
+
+
+def words_from_read_result(result: dict[str, Any]) -> list[OcrWord]:
+    """Words of the first page; each word gets the index of the line whose span contains it."""
+    pages = (result.get("analyzeResult") or {}).get("pages") or []
+    if not pages:
+        return []
+    page = pages[0]
+    lines: list[tuple[int, int]] = []
+    for line in page.get("lines") or []:
+        for span in line.get("spans") or []:
+            lines.append((int(span["offset"]), int(span["offset"]) + int(span["length"])))
+    out: list[OcrWord] = []
+    for word in page.get("words") or []:
+        text = str(word.get("content") or "").strip()
+        polygon = word.get("polygon") or []
+        if not text or len(polygon) < 8:
+            continue
+        xs, ys = polygon[0::2], polygon[1::2]
+        box = (int(min(xs)), int(min(ys)), int(max(xs) + 0.999), int(max(ys) + 0.999))
+        offset = int((word.get("span") or {}).get("offset", -1))
+        line_no = next(
+            (i for i, (a, b) in enumerate(lines) if a <= offset < b), len(lines) + len(out)
+        )
+        out.append(OcrWord(text, box, line_no))
+    return out
 
 
 def assemble(words: list[tuple[str, tuple[int, int, int, int], int]]) -> tuple[str, list[Word]]:

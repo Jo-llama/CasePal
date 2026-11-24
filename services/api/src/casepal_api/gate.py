@@ -17,6 +17,7 @@ import httpx
 from casepal_core.logging import get_logger
 from casepal_core.pii import Accepted, FailClosed, Finding
 from casepal_core.sealed import VerifiedPseudonymisedText
+from casepal_core.service_auth import BearerAuth, TokenSource, static_token
 
 _log = get_logger("gate")
 
@@ -106,10 +107,9 @@ class IntakeGate:
 class PseudonymiserHttpClient:
     """Async client for the pseudonymiser service. Transport errors fail closed."""
 
-    def __init__(self, base_url: str, token: str, *, timeout: float = 30.0) -> None:
-        self._http = httpx.AsyncClient(
-            base_url=base_url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout
-        )
+    def __init__(self, base_url: str, token: str | TokenSource, *, timeout: float = 30.0) -> None:
+        source = token if callable(token) else static_token(token)
+        self._http = httpx.AsyncClient(base_url=base_url, auth=BearerAuth(source), timeout=timeout)
 
     def __repr__(self) -> str:
         return "PseudonymiserHttpClient(***)"

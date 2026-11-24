@@ -6,25 +6,18 @@ staff views merge both by time.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from typing import Any
 
 from casepal_api.auth import StaffPrincipal, StaffRole
 from casepal_core.audit import AuditEntry, SqlAuditLog
-from casepal_docs.blobstore import BlobStore
+from casepal_docs.blobstore import BlobStore, audit_mirror
 
 AUDIT_CONTAINER = "audit"
 
 
 def blob_mirror(blobs: BlobStore, prefix: str = "app") -> Any:
-    """Every committed row as one blob (immutable container with a WORM policy in Azure, M9)."""
-
-    def mirror(row: dict[str, Any]) -> None:
-        name = f"{prefix}/{str(row['at'])[:10]}/{int(row['seq']):012d}-{row['hash'][:16]}.json"
-        blobs.put(AUDIT_CONTAINER, name, json.dumps(row, sort_keys=True).encode())
-
-    return mirror
+    return audit_mirror(blobs, prefix)
 
 
 def actor_kind(principal: StaffPrincipal) -> str:

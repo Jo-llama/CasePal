@@ -6,18 +6,17 @@ Entra ID tokens of the callers' managed identities; the endpoint allowlist stays
 """
 
 import base64
-import hmac
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from casepal_core.audit import SqlAuditLog
 from casepal_core.logging import configure_logging, get_logger
 from casepal_core.pii import EntityType, RoleLabel
+from casepal_core.service_auth import CallerUnknown, build_callers, database_engine
 from casepal_core.settings import Environment
 from casepal_core.staff_tokens import build_verifier
 from casepal_vault.crypto import AzureKeyVaultKeyProvider, KeyProvider, LocalKeyProvider
@@ -52,6 +51,15 @@ class VaultSettings(BaseSettings):
     entra_tenant_id: str = Field(default="", validation_alias="CASEPAL_ENTRA_TENANT_ID")
     entra_api_audience: str = Field(default="", validation_alias="CASEPAL_ENTRA_API_AUDIENCE")
     entra_require_mfa: bool = Field(default=False, validation_alias="CASEPAL_ENTRA_REQUIRE_MFA")
+    # Service callers (ADR-0023): static tokens locally, managed identities in Azure.
+    service_auth: str = Field(default="static", validation_alias="CASEPAL_SERVICE_AUTH")
+    audience: str = ""  # CASEPAL_VAULT_AUDIENCE, e.g. api://casepal-vault
+    callers: str = ""  # CASEPAL_VAULT_CALLERS: "api=<object id>,pseudonymizer=<object id>"
+    managed_identity_client_id: str = Field(
+        default="", validation_alias="CASEPAL_MANAGED_IDENTITY_CLIENT_ID"
+    )
+    database_entra_auth: bool = Field(default=False, validation_alias="CASEPAL_DATABASE_ENTRA_AUTH")
+    audit_blob_account_url: str = ""  # CASEPAL_VAULT_AUDIT_BLOB_ACCOUNT_URL: WORM mirror (Azure)
 
 
 PERMISSIONS: dict[str, frozenset[str]] = {
@@ -162,12 +170,33 @@ def build_policy(settings: VaultSettings) -> AccessPolicy:
     return VerifiedStaffPolicy(verifier or DenyAllVerifier())
 
 
+def _audit_mirror(settings: VaultSettings):  # type: ignore[no-untyped-def]
+    """Azure: every vault audit row also goes to the immutable ``audit`` container."""
+    if not settings.audit_blob_account_url:
+        if settings.env.is_deployed:
+            raise ValueError("deployed vault requires the audit blob mirror")
+        return None
+    from casepal_docs.blobstore import AzureBlobStore, audit_mirror
+
+    store = AzureBlobStore(
+        account_url=settings.audit_blob_account_url,
+        managed_identity_client_id=settings.managed_identity_client_id,
+    )
+    return audit_mirror(store, prefix="vault")
+
+
 def build_store(settings: VaultSettings, policy: AccessPolicy | None = None) -> VaultStore:
-    engine = create_engine(settings.database_url, pool_pre_ping=True)
+    engine = database_engine(
+        settings.database_url,
+        entra=settings.database_entra_auth,
+        client_id=settings.managed_identity_client_id,
+    )
     if settings.database_url.startswith("sqlite"):
         Base.metadata.create_all(engine)  # tests / ad-hoc; Postgres uses Alembic
     sessions = sessionmaker(engine, expire_on_commit=False)
-    audit: AuditSink = SqlAuditSink(SqlAuditLog(sessions, audit_event))
+    audit: AuditSink = SqlAuditSink(
+        SqlAuditLog(sessions, audit_event, mirror=_audit_mirror(settings))
+    )
     return VaultStore(
         sessions,
         _key_provider(settings),
@@ -180,21 +209,23 @@ def build_store(settings: VaultSettings, policy: AccessPolicy | None = None) -> 
 def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
     configure_logging()
     app = FastAPI(title="casepal-vault", docs_url=None, redoc_url=None, openapi_url=None)
-    callers = {
-        name: secret.get_secret_value()
-        for name, secret in (
-            ("pseudonymizer", settings.token_pseudonymizer),
-            ("api", settings.token_api),
-        )
-        if secret.get_secret_value()
-    }
+    resolver = build_callers(
+        settings.service_auth,
+        static_tokens={
+            "pseudonymizer": settings.token_pseudonymizer.get_secret_value(),
+            "api": settings.token_api.get_secret_value(),
+        },
+        tenant_id=settings.entra_tenant_id,
+        audience=settings.audience,
+        callers=settings.callers,
+        deployed=settings.env.is_deployed,
+    )
 
     def caller(authorization: Annotated[str, Header()] = "") -> str:
-        presented = authorization.removeprefix("Bearer ").strip()
-        for name, token in callers.items():
-            if presented and hmac.compare_digest(presented, token):
-                return name
-        raise HTTPException(status_code=401)
+        try:
+            return resolver.caller(authorization.removeprefix("Bearer ").strip())
+        except CallerUnknown:
+            raise HTTPException(status_code=401) from None
 
     def allowed(action: str):  # type: ignore[no-untyped-def]
         def check(who: Annotated[str, Depends(caller)]) -> str:

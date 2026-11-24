@@ -14,6 +14,8 @@ Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code
 - Staff-side reveals carry the user's bearer as `Principal.proof`; the vault verifies it and the
   case owner binding (ADR-0022). Never add a reveal path for staff without proof.
 - Audit with `AppAudit` / the vault sink: IDs, codes and pseudonyms only (validated).
+- No keys or secrets in code or config: Azure access via managed identities
+  (`casepal_core.service_auth`); deployed settings refuse static tokens (ADR-0023).
 - Product name in prose/UI: CasePal. Identifiers (packages, env vars, services) stay lowercase.
 - Log with `casepal_core.logging.get_logger`; only allowlisted keys with matching patterns are
   emitted. Never log message bodies, document text or exception messages.
@@ -33,3 +35,5 @@ Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code
 - Eval set: `uv run pytest -m eval tests/eval -s -p no:logging` → `.data/eval-report.json`
 - Leak report (synthetic data only): `.data/leak-report.json` after a leak run
 - `uv run ruff check . && uv run ruff format --check . && uv run mypy`
+- Bicep: `az bicep build --file infra/bicep/main.bicep && az bicep lint --file infra/bicep/main.bicep`
+  (no Azure access needed); deployment runbook: `docs/deployment.md`

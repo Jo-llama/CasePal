@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 
 import { Header } from "@/components/Header";
 
@@ -10,7 +11,8 @@ export const metadata: Metadata = {
   referrer: "no-referrer",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  await connection(); // per-request rendering: the CSP nonce is applied (ADR-0023)
   return (
     <html lang="de">
       <body>

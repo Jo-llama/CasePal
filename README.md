@@ -21,7 +21,7 @@ legal advice to the client (RDG).
 | M6 Legal sources and search index | done |
 | M7 Analysis, citation verification, report | done |
 | M8 Staff panel, Entra ID, audit, retention, export API | done |
-| M9 Bicep, deployment | next |
+| M9 Bicep infrastructure and deployment pipeline | done |
 
 ## Local development
 
@@ -96,6 +96,11 @@ uv run pytest -m eval tests/eval -s -p no:logging  # eval set → .data/eval-rep
 A real Azure OpenAI endpoint is optional: set `CASEPAL_LLM_PROVIDER=azure` and the endpoint and
 deployment names in `.env`, then sign in with `az login` (managed identity / `DefaultAzureCredential`).
 
+## Deployment
+
+Azure (Germany West Central) with Bicep and GitHub Actions (OIDC): see
+[docs/deployment.md](docs/deployment.md) and ADR-0023.
+
 ## Repository layout
 
 ```
@@ -114,7 +119,7 @@ config/               generalisation buckets, PII keep-list, legal sources (conf
 prompts/<locale>/     versioned prompts (the only source of TrustedPrompt)
 tests/architecture    static rules for the LLM boundary
 tests/leak            leak suite and synthetic corpus
-infra/                postgres init (local); Bicep from M9
+infra/                postgres init (local); Bicep (infra/bicep), Entra scripts (infra/entra)
 docs/                 architecture and ADRs
 ```
 

@@ -10,9 +10,11 @@ from casepal_core.settings import Settings
 class ApiSettings(Settings):
     app_database_url: str = "sqlite+pysqlite:///:memory:"
     vault_url: str = "http://vault:8000"
-    vault_token: SecretStr = SecretStr("")
+    vault_token: SecretStr = SecretStr("")  # local; Azure: managed identity for vault_scope
+    vault_scope: str = ""  # e.g. api://casepal-vault/.default
     pseudonymizer_url: str = "http://pseudonymizer:8000"
     pseudonymizer_token: SecretStr = SecretStr("")
+    pseudonymizer_scope: str = ""  # e.g. api://casepal-pseudonymizer/.default
 
     # Client links (brief §5)
     intake_base_url: str = "http://localhost:3000"
@@ -33,9 +35,10 @@ class ApiSettings(Settings):
     # Local: Azurite connection string; deployed: account URL + managed identity.
     blob_connection_string: SecretStr = SecretStr("")
     blob_account_url: str = ""
-    scanner: str = Field(default="stub", pattern=r"^(stub|clamav)$")
+    scanner: str = Field(default="stub", pattern=r"^(stub|clamav|defender)$")
     clamav_host: str = "clamav"
-    ocr: str = Field(default="tesseract", pattern=r"^(tesseract|none)$")
+    ocr: str = Field(default="tesseract", pattern=r"^(tesseract|azure_di|none)$")
+    document_intelligence_endpoint: str = ""  # Azure AI Document Intelligence (ocr=azure_di)
     jobs: str = Field(default="inprocess", pattern=r"^(inprocess|immediate|procrastinate)$")
 
     # Staff auth (ADR-0022). entra: Microsoft Entra ID access tokens (required when deployed);
@@ -54,7 +57,10 @@ class ApiSettings(Settings):
 
     # Notifications. local: SMTP to Mailpit (both channels); deployed: Azure Communication
     # Services (M9).
-    notifier: str = Field(default="smtp", pattern=r"^(smtp|outbox)$")  # local/ci only
+    notifier: str = Field(default="smtp", pattern=r"^(smtp|outbox|acs)$")
+    acs_endpoint: str = ""  # Azure Communication Services (notifier=acs)
+    acs_email_sender: str = ""  # e.g. DoNotReply@<verified domain>
+    acs_sms_sender: str = ""  # e.g. +49… or an alphanumeric sender id
     outbox_dir: str = ".data/outbox"
     smtp_host: str = "mailpit"
     smtp_port: int = 1025
@@ -69,8 +75,20 @@ class ApiSettings(Settings):
                 raise ValueError("Entra tenant and API audience are required when deployed")
             if not self.cookie_secure:
                 raise ValueError("cookies must be Secure when deployed")
-            if self.scanner == "stub":
-                raise ValueError("a real malware scanner is required when deployed")
+            if self.scanner != "defender":
+                raise ValueError("Defender for Storage scanning is required when deployed")
+            if self.notifier != "acs" or not (self.acs_endpoint and self.acs_email_sender):
+                raise ValueError("Azure Communication Services is required when deployed")
+            if self.ocr == "azure_di" and not self.document_intelligence_endpoint:
+                raise ValueError("Document Intelligence endpoint missing")
+            if not self.blob_account_url or self.blob_connection_string.get_secret_value():
+                raise ValueError("blob storage via account URL and managed identity when deployed")
+            if not (self.vault_scope and self.pseudonymizer_scope):
+                raise ValueError("service calls use managed identities when deployed")
+            if self.vault_token.get_secret_value() or self.pseudonymizer_token.get_secret_value():
+                raise ValueError("static service tokens are not allowed when deployed")
+            if not self.database_entra_auth:
+                raise ValueError("Postgres uses Entra authentication when deployed")
             if len(self.otp_key.get_secret_value()) < 64:
                 raise ValueError("otp_key must be set (32 bytes hex) when deployed")
         return self

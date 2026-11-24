@@ -17,6 +17,7 @@ from typing import Protocol
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from casepal_api.agent.locks import CaseLocks, InProcessCaseLocks
 from casepal_api.agent.reidentify import StreamReidentifier, reidentify
 from casepal_api.agent.template_prompts import CERTAINTIES
 from casepal_api.agent.tools import MAX_VALUE_CHARS, RECORD_FACT, REQUEST_DOCUMENT, tool_specs
@@ -109,6 +110,7 @@ class IntakeAgent:
         vault: AgentVault,
         *,
         on_fact: Callable[[str, str], object] | None = None,
+        locks: CaseLocks | None = None,
     ) -> None:
         self._on_fact = on_fact  # (case_id, key) after a fact is stored, e.g. deadline alert
         self._sessions = sessions
@@ -117,7 +119,7 @@ class IntakeAgent:
         self._prompts = prompts
         self._templates = templates
         self._vault = vault
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: CaseLocks = locks or InProcessCaseLocks()
 
     # ---- helpers ------------------------------------------------------------------------
 
@@ -356,8 +358,7 @@ class IntakeAgent:
     # ---- the turn -----------------------------------------------------------------------
 
     async def turn(self, case_id: str, invitation_id: str, text: str) -> AsyncIterator[AgentEvent]:
-        lock = self._locks.setdefault(case_id, asyncio.Lock())
-        async with lock:
+        async with self._locks.hold(case_id):
             async for event in self._turn(case_id, invitation_id, text):
                 yield event
 
@@ -474,8 +475,7 @@ class IntakeAgent:
     ) -> AsyncIterator[AgentEvent]:
         """Read each pseudonymised page (facts get document + page as source), then answer the
         client with at most two questions about contradictions with their account."""
-        lock = self._locks.setdefault(case_id, asyncio.Lock())
-        async with lock:
+        async with self._locks.hold(case_id):
             template = self.template_for(case_id)
             label_name = (
                 f"doc_label/{template.id}/{checklist_key}"

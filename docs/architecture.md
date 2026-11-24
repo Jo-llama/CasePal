@@ -209,3 +209,18 @@ Known gaps:
   come with the Azure deployment (M9).
 - Lawyer handover is designed (owner rebinding) but has no endpoint yet.
 - The vault accepts the api's token audience (forwarded delegated token); on-behalf-of in M9.
+
+## Status after M9 — Azure deployment
+
+`infra/bicep` (main template, modules, per-environment parameters), `infra/entra` (app
+registrations, service roles), `.github/workflows/deploy.yml` (OIDC; base → secrets → images →
+apps → database roles and migrations → private link approval → smoke tests), runbook in
+`docs/deployment.md`. Code for Azure: managed-identity service auth and Postgres Entra login,
+Azure Communication Services, Document Intelligence OCR, Defender quarantine scanning, vault audit
+WORM mirror, cross-replica case locks, nonce-based CSP in both web apps. See ADR-0023.
+
+Known gaps:
+- Not yet deployed to a live subscription: templates compile and lint, Azure adapters are tested
+  with fakes; the first deployment follows the runbook's verification list.
+- Entra app registrations, Conditional Access and user role assignments are tenant administration
+  (script + runbook), not part of the Bicep deployment.

@@ -296,25 +296,53 @@ def test_export_requires_the_handling_lawyer(
 # ---- settings -----------------------------------------------------------------------------------
 
 
+DEPLOYED: dict[str, object] = {
+    "env": "prod",
+    "llm_provider": "azure",
+    "azure_openai_endpoint": "https://model.example.invalid",
+    "azure_openai_chat_deployment": "chat",
+    "receipt_key": "ab" * 32,
+    "otp_key": "cd" * 32,
+    "staff_auth": "entra",
+    "entra_tenant_id": "11111111-2222-3333-4444-555555555555",
+    "entra_api_audience": "api://casepal",
+    "scanner": "defender",
+    "notifier": "acs",
+    "acs_endpoint": "https://acs.example.invalid",
+    "acs_email_sender": "DoNotReply@kanzlei.example",
+    "blob_account_url": "https://storage.example.invalid",
+    "vault_scope": "api://casepal-vault/.default",
+    "pseudonymizer_scope": "api://casepal-pseudonymizer/.default",
+    "database_entra_auth": True,
+}
+
+
 def test_deployed_settings_require_entra() -> None:
-    base = {
-        "env": "prod",
-        "llm_provider": "azure",
-        "azure_openai_endpoint": "https://model.example.invalid",
-        "azure_openai_chat_deployment": "chat",
-        "receipt_key": "ab" * 32,
-        "otp_key": "cd" * 32,
-        "scanner": "clamav",
-    }
-    with pytest.raises(ValueError, match="Entra"):
-        ApiSettings(_env_file=None, **base)  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="Entra"):
-        ApiSettings(_env_file=None, staff_auth="entra", **base)  # type: ignore[arg-type]
-    ok = ApiSettings(
-        _env_file=None,
-        staff_auth="entra",
-        entra_tenant_id="11111111-2222-3333-4444-555555555555",
-        entra_api_audience="api://casepal",
-        **base,
-    )  # type: ignore[arg-type]
+    ok = ApiSettings(_env_file=None, **DEPLOYED)  # type: ignore[arg-type]
     assert ok.staff_auth == "entra"
+    with pytest.raises(ValueError, match="Entra"):
+        ApiSettings(_env_file=None, **{**DEPLOYED, "staff_auth": "dev"})  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Entra"):
+        ApiSettings(_env_file=None, **{**DEPLOYED, "entra_tenant_id": ""})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"scanner": "clamav"}, "Defender"),
+        ({"notifier": "smtp"}, "Communication Services"),
+        ({"acs_email_sender": ""}, "Communication Services"),
+        ({"blob_account_url": ""}, "managed identity"),
+        ({"blob_connection_string": "UseDevelopmentStorage=true"}, "managed identity"),
+        ({"vault_scope": ""}, "managed identities"),
+        ({"vault_token": "static-secret"}, "static service tokens"),
+        ({"database_entra_auth": False}, "Entra authentication"),
+        ({"ocr": "azure_di"}, "Document Intelligence"),
+        ({"dev_auth_key": "ab" * 32}, "Entra"),
+    ],
+)
+def test_deployed_settings_refuse_local_shortcuts(
+    override: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        ApiSettings(_env_file=None, **{**DEPLOYED, **override})  # type: ignore[arg-type]

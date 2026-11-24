@@ -6,9 +6,10 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine
 
 from casepal_core.sealed import ReceiptKey
+from casepal_core.service_auth import database_engine
 from casepal_legal.adapters.base import Adapter
 from casepal_legal.adapters.eurlex import EurLexStubAdapter
 from casepal_legal.adapters.gii import GiiAdapter
@@ -37,7 +38,12 @@ _SEARCH_SCOPE = "https://search.azure.com/.default"
 
 
 def _engine(settings: LegalSettings) -> Engine:
-    return create_engine(settings.app_database_url, pool_pre_ping=True)
+    engine: Engine = database_engine(
+        settings.app_database_url,
+        entra=settings.database_entra_auth,
+        client_id=settings.managed_identity_client_id,
+    )
+    return engine
 
 
 def build_index(settings: LegalSettings, engine: Engine | None = None) -> SearchIndex:

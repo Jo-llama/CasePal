@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import httpx
 
 from casepal_core.pii import DictMatch, EntityType, RoleLabel
+from casepal_core.service_auth import BearerAuth, TokenSource, static_token
 from casepal_vault.policy import Principal
 from casepal_vault.store import RevealDenied
 
@@ -25,10 +26,9 @@ class VaultUnavailable(RuntimeError):
 
 
 class VaultHttpClient:
-    def __init__(self, base_url: str, token: str, *, timeout: float = 5.0) -> None:
-        self._http = httpx.Client(
-            base_url=base_url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout
-        )
+    def __init__(self, base_url: str, token: str | TokenSource, *, timeout: float = 5.0) -> None:
+        source = token if callable(token) else static_token(token)
+        self._http = httpx.Client(base_url=base_url, auth=BearerAuth(source), timeout=timeout)
 
     def __repr__(self) -> str:
         return "VaultHttpClient(***)"

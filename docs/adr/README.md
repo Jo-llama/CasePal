@@ -22,3 +22,4 @@
 - [ADR-0020: Legal sources — adapters, idempotent ingestion, sealed retrieval](0020-legal-sources.md)
 - [ADR-0021: Analysis engine, public sources in prompts, report](0021-analysis-and-report.md)
 - [ADR-0022: Staff authentication, vault-side verification, audit, retention, export API](0022-staff-auth-audit-retention-export.md)
+- [ADR-0023: Azure deployment — Bicep, managed identities, private networking](0023-azure-deployment.md)

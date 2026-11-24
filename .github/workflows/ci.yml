@@ -96,7 +96,23 @@ jobs:
       - name: SearchIndex contract on Postgres + pgvector (ADR-0009)
         env:
           CASEPAL_TEST_PG_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/postgres
-        run: uv run pytest -m pg libs/casepal_legal -v
+        run: uv run pytest -m pg libs/casepal_legal services/api/tests/test_locks.py -v
+
+  infra:
+    # Bicep templates and parameter files compile and pass the linter (no Azure access needed).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: az bicep install
+      - name: Build and lint
+        run: |
+          for f in infra/bicep/main.bicep infra/bicep/secrets.bicep; do
+            az bicep build --file "$f" --stdout > /dev/null
+            az bicep lint --file "$f"
+          done
+          for p in infra/bicep/env/*.bicepparam; do az bicep build-params --file "$p" --stdout > /dev/null; done
+      - name: Entra scripts parse
+        run: for f in infra/entra/*.sh; do bash -n "$f"; done
 
   docker:
     runs-on: ubuntu-latest
