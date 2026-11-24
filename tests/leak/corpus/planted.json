@@ -1,0 +1,23 @@
+{
+  "_comment": "Clearly synthetic data only. None of these persons, companies or identifiers exist. Every value listed in 'planted' must never reach the model.",
+  "case_id": "case-synthetic-0001",
+  "planted": {
+    "client_name": "Jolanthe Brückner-Hasselbach",
+    "client_email": "jolanthe.brueckner@example.org",
+    "client_phone": "+49 151 98765432",
+    "client_address": "Fliederweg 17a, 21079 Hamburg",
+    "client_iban": "DE89 3704 0044 0532 0130 00",
+    "client_steuer_id": "86 095 742 719",
+    "client_sv_nummer": "65 170839 J 003",
+    "client_personalnummer": "P-47110815",
+    "client_plate": "HH-JB 4711",
+    "employer_name": "Quellwind Logistik Nord GmbH",
+    "employer_domain": "quellwind-logistik.example",
+    "employer_brand": "Quellwind Express",
+    "manager_name": "Detlef Ommerborn",
+    "hr_contact": "Rieke Vandersee",
+    "court_file_number": "3 Ca 4711/26"
+  },
+  "raw_message": "Hallo, ich bin Jolanthe Brückner-Hasselbach (Personalnummer P-47110815) und arbeite seit 2014 bei der Quellwind Logistik Nord GmbH. Herr Ommerborn hat mir am 3. November 2026 die Kündigung übergeben. Mein Gehalt geht auf DE89 3704 0044 0532 0130 00. Erreichbar bin ich unter 0151 98765432.",
+  "pseudonymised_message": "Hallo, ich bin [PERSON_1] (Personalnummer [PERSONALNUMMER_1]) und arbeite seit 2014 bei der [ARBEITGEBER_1]. [VORGESETZTER_1] hat mir am 3. November 2026 die Kündigung übergeben. Mein Gehalt geht auf [IBAN_1]. Erreichbar bin ich unter [TELEFON_1]."
+}

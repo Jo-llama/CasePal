@@ -1,0 +1,39 @@
+"""Builds the process-wide LLMClient from settings."""
+
+from __future__ import annotations
+
+from casepal_core.prompts import PromptRegistry
+from casepal_core.sealed import ReceiptKey
+from casepal_core.settings import LLMProvider, Settings
+from casepal_llm.backends.base import Backend
+from casepal_llm.client import LLMClient
+
+
+def build_backend(settings: Settings) -> Backend:
+    if settings.llm_provider is LLMProvider.AZURE:
+        from casepal_llm.backends.azure import AzureOpenAIBackend
+
+        key = settings.azure_openai_api_key
+        return AzureOpenAIBackend(
+            endpoint=settings.azure_openai_endpoint,
+            api_version=settings.azure_openai_api_version,
+            chat_deployment=settings.azure_openai_chat_deployment,
+            embedding_deployment=settings.azure_openai_embedding_deployment,
+            api_key=key.get_secret_value() if key is not None else None,
+        )
+    from casepal_llm.backends.mock import ScriptedBackend
+
+    return ScriptedBackend()
+
+
+def build_llm_client(
+    settings: Settings,
+    *,
+    receipts: ReceiptKey | None = None,
+    backend: Backend | None = None,
+) -> LLMClient:
+    return LLMClient(
+        backend=backend or build_backend(settings),
+        receipts=receipts or ReceiptKey(settings.receipt_key_bytes()),
+        prompts=PromptRegistry(settings.prompts_dir),
+    )

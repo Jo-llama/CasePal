@@ -1,0 +1,54 @@
+# Local development stack. Synthetic data only.
+# M2 adds: pseudonymizer (Presidio + de_core_news_lg), vault. M5 adds: clamav. M3 adds: web apps.
+name: casepal
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      CASEPAL_APP_DB_PASSWORD: ${CASEPAL_APP_DB_PASSWORD:?set in .env}
+      CASEPAL_VAULT_DB_PASSWORD: ${CASEPAL_VAULT_DB_PASSWORD:?set in .env}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--loose"]
+    ports: ["127.0.0.1:10000:10000"]
+    volumes: [azurite:/data]
+
+  mailpit:  # receives OTP e-mails locally; UI on http://localhost:8025
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    environment:
+      CASEPAL_ENV: local
+      CASEPAL_LLM_PROVIDER: ${CASEPAL_LLM_PROVIDER:-mock}
+      CASEPAL_RECEIPT_KEY: ${CASEPAL_RECEIPT_KEY:-}
+      CASEPAL_AZURE_OPENAI_ENDPOINT: ${CASEPAL_AZURE_OPENAI_ENDPOINT:-}
+      CASEPAL_AZURE_OPENAI_API_VERSION: ${CASEPAL_AZURE_OPENAI_API_VERSION:-2024-10-21}
+      CASEPAL_AZURE_OPENAI_CHAT_DEPLOYMENT: ${CASEPAL_AZURE_OPENAI_CHAT_DEPLOYMENT:-}
+      CASEPAL_AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${CASEPAL_AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
+      CASEPAL_AZURE_OPENAI_API_KEY: ${CASEPAL_AZURE_OPENAI_API_KEY:-}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      retries: 5
+
+volumes:
+  pgdata:
+  azurite:

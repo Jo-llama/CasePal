@@ -1,0 +1,60 @@
+[project]
+name = "casepal-workspace"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+description = "casepal workspace root (not a distributable package)"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["libs/*", "services/*"]
+
+[tool.uv.sources]
+casepal-core = { workspace = true }
+casepal-llm = { workspace = true }
+casepal-api = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "casepal-core",
+    "casepal-llm",
+    "casepal-api",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PT"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # German text contains umlauts and typographic quotes
+
+[tool.ruff.lint.isort]
+known-first-party = ["casepal_core", "casepal_llm", "casepal_api"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = ["libs/casepal_core/src", "libs/casepal_llm/src", "services/api/src"]
+explicit_package_bases = true
+files = ["libs/casepal_core/src", "libs/casepal_llm/src", "services/api/src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["libs", "services", "tests"]
+addopts = "--import-mode=importlib -ra"
+markers = [
+    "leak: leak test suite (planted personal data must never reach the model)",
+    "azure: needs real Azure endpoints (nightly only)",
+]

@@ -1,0 +1,20 @@
+# casepal — notes for Claude Code
+
+Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code.
+
+## Hard rules
+- No raw personal data (client, employer, third parties) may reach a model. Model calls only via
+  `casepal_llm.LLMClient`; content only as `TrustedPrompt`, `VerifiedPseudonymisedText`,
+  `ModelOutput` (or `PublicLegalText` for embeddings). Never add a way to pass a plain `str`.
+- `seal_pseudonymised` may only be called by the pseudonymiser after a clean second scan;
+  `tests/architecture` enforces who may call which `seal_*`.
+- Only synthetic data in fixtures, prompts, logs, commits and examples.
+- Log with `casepal_core.logging.get_logger`; only allowlisted keys with matching patterns are
+  emitted. Never log message bodies, document text or exception messages.
+- Every requirement in brief §2 gets a test first; leak-suite scenarios go in `tests/leak/`.
+- Work milestone by milestone; stop after each one and report.
+
+## Commands (run inside WSL: `wsl.exe -e bash -lc 'cd ~/code/Jo-llama/CasePal && …'`)
+- `uv sync --all-packages`
+- `uv run pytest` / `uv run pytest -m leak`
+- `uv run ruff check . && uv run ruff format --check . && uv run mypy`

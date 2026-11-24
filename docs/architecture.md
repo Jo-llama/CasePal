@@ -1,0 +1,100 @@
+# casepal — architecture overview
+
+casepal is a secure client-intake tool for a German law firm. A client (Mandant) is invited by the
+handling lawyer, talks to an intake agent that collects the facts of the case, uploads documents,
+and confirms a summary. An analysis engine then produces working material for the lawyer. The
+client never receives legal advice from the system (RDG).
+
+The single most important property: **no raw personal data — of the client, the employer or any
+third party — ever reaches an LLM.**
+
+## Deployment model
+
+- **Single-tenant**: one deployment, one Entra ID tenant and one key hierarchy per firm.
+- Azure, Germany West Central. Azure OpenAI only as a Data Zone EU deployment.
+- casepal is **not the system of record**. The report is exported to the firm's DMS / case
+  management system; after the retention period casepal keeps only the audit log (which holds no
+  personal data).
+
+## Components
+
+| Component | Responsibility | Holds |
+|---|---|---|
+| `apps/intake-web` | Public client intake (token + OTP), streaming chat | — |
+| `apps/staff-web` | Staff panel behind Entra ID | — |
+| `services/api` | Cases, links, OTP, intake chat (SSE), staff API, reports | `app` DB credentials |
+| `services/pseudonymizer` | Presidio + German spaCy + German recognisers, Azure AI Language PII adapter, replacement, generalisation, second scan, fail-closed | receipt signing key |
+| `services/vault` | Pseudonym mapping, blind index, encrypted raw values and raw messages, `reveal()` | `vault` DB credentials, KEK access |
+| `services/worker` | Document pipeline, legal ingestion, analysis, retention | — |
+| `libs/casepal_llm` | **The only place model calls are made**; leak interceptor sits here | model endpoint |
+
+## Data stores
+
+- `app` database — cases, messages, facts, reports. Only pseudonymised / generalised content.
+- `vault` database — separate database, separate role, per-case DEK wrapped by a Key Vault key.
+- `legal` schema — public legal sources and chunks.
+- `audit` schema — append-only, hash-chained, mirrored to immutable blob storage.
+- Blob storage — originals (encrypted with the case DEK, handling lawyer only) and redacted copies.
+
+## The LLM boundary
+
+`casepal_llm.LLMClient` accepts message parts of exactly three types:
+
+1. `TrustedPrompt` — loaded from the versioned `prompts/` directory and re-verified against it.
+2. `VerifiedPseudonymisedText` — issued only by the pseudonymiser after a clean second scan,
+   carrying an HMAC receipt bound to the case.
+3. `ModelOutput` — text the model produced earlier for the same case (sealed by the wrapper).
+
+Anything else — in particular a plain `str` — raises `BoundaryViolation` before any network call.
+Imports of model SDKs outside `casepal_llm` are forbidden by an architecture test.
+
+The leak interceptor wraps the backend (the wire level), records every string that would be sent,
+and the leak suite fails on any planted value (normalised: case, umlauts, spacing).
+
+## Pseudonymisation rules
+
+- Structured capture first; every person, organisation, address and identifier gets a stable
+  pseudonym with a role label (`[PERSON_1]`, `[ARBEITGEBER_1]`, `[VORGESETZTER_1]`, `[IBAN_1]`).
+- **Employer data is treated like personal data**: name, group companies, brands, addresses,
+  web / email domains, managers' and HR contacts are pseudonymised.
+- Quasi-identifiers are generalised: industry → broad sector, head count → buckets that preserve
+  legal thresholds (§ 23 KSchG, BetrVG, § 17 KSchG), location → Bundesland (kept: holidays and
+  jurisdiction), date of birth → age.
+- Dates, deadlines, amounts and durations are kept.
+- Detectors: dictionary (from structured capture, via blind index) ∪ Presidio ∪ Azure AI Language
+  PII. Any detector unavailable → fail closed. Residual hit on second scan → fail closed.
+- Documents: the LLM receives **pseudonymised text only**. The redacted image copy is for human
+  viewers. Originals only for the handling lawyer.
+
+## Who sees what
+
+| Principal | Real data | Pseudonymised data | Originals |
+|---|---|---|---|
+| Handling lawyer | own cases | own cases | own cases |
+| Assistant | — | assigned cases | — |
+| Admin | — | — | — |
+| Client session | own case (own chat view) | — | — |
+
+Every reveal writes an audit event.
+
+## Detectors in CI (ADR-0003)
+
+The Azure AI Language PII adapter is built with the pipeline and is **required** in every deployed
+environment. CI uses a replay detector with recorded Azure responses for the synthetic corpus; a
+nightly job runs the corpus against the real Azure endpoint and fails on drift. The fail-closed path
+is tested by making the replay detector report itself unavailable.
+
+## Milestones
+
+| # | Milestone |
+|---|---|
+| M0 | Plan, ADRs, this document |
+| M1 | Repo skeleton, docker-compose, CI, LLM wrapper with leak interceptor, mock LLM |
+| M2 | Pseudonymiser, vault, second scan, fail-closed, review queue, leak suite v1 |
+| M3 | Case creation, structured capture, one-time links, OTP, sessions (dev OIDC stub); first Next.js app |
+| M4 | Intake agent, Kündigung template, chat UI, `record_fact` / `request_document`, client re-identification |
+| M5 | Documents: malware scan, OCR, pseudonymised text, rasterised redaction |
+| M6 | Legal source ingestion and search index |
+| M7 | Analysis engine, citation verification, deadlines, report, PDF/DOCX export, eval set |
+| M8 | Staff panel: Entra ID, roles, reveal, audit, retention, export API |
+| M9 | Bicep infrastructure and deployment pipeline |

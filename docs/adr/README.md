@@ -1,0 +1,18 @@
+# Architecture decision records
+
+- [ADR-0001: Monorepo with uv and pnpm workspaces](0001-monorepo.md)
+- [ADR-0002: Type-enforced LLM boundary](0002-llm-boundary.md)
+- [ADR-0003: Detection as a union of detectors, fail closed](0003-detection-union.md)
+- [ADR-0004: Vault as separate database and service](0004-vault.md)
+- [ADR-0005: Re-identification only at presentation](0005-reidentification.md)
+- [ADR-0006: Config-driven generalisation preserving legal thresholds](0006-generalisation.md)
+- [ADR-0007: Two frontends on separate hostnames](0007-two-frontends.md)
+- [ADR-0008: Postgres-backed job queue](0008-job-queue.md)
+- [ADR-0009: SearchIndex abstraction](0009-search-abstraction.md)
+- [ADR-0010: Intake agent with two strict tools](0010-agent.md)
+- [ADR-0011: Deterministic citation verification](0011-citation-verification.md)
+- [ADR-0012: Deadlines calculated in code](0012-deadlines.md)
+- [ADR-0013: Append-only audit log](0013-audit.md)
+- [ADR-0014: Azure Container Apps in a VNet](0014-hosting.md)
+- [ADR-0015: Scripted mock LLM](0015-mock-llm.md)
+- [ADR-0016: Single tenant; casepal is not the system of record](0016-system-of-record.md)
