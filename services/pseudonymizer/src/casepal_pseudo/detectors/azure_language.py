@@ -11,7 +11,7 @@ from typing import Any
 from casepal_core.pii import EntityType
 from casepal_pseudo.detectors.base import DetectedSpan, DetectorUnavailable
 
-# Azure category → casepal type; None = kept (dates, quantities are legally relevant facts).
+# Azure category → CasePal type; None = kept (dates, quantities are legally relevant facts).
 CATEGORY_MAP: dict[str, EntityType | None] = {
     "Person": EntityType.PERSON,
     "PersonType": None,  # "Arbeitgeber", "Chef" — role words, not identities

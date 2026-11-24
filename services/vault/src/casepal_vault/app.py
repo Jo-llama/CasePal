@@ -15,17 +15,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from casepal_core.audit import SqlAuditLog
 from casepal_core.logging import configure_logging, get_logger
 from casepal_core.pii import EntityType, RoleLabel
 from casepal_core.settings import Environment
+from casepal_core.staff_tokens import build_verifier
 from casepal_vault.crypto import AzureKeyVaultKeyProvider, KeyProvider, LocalKeyProvider
-from casepal_vault.models import Base
+from casepal_vault.models import Base, audit_event
 from casepal_vault.policy import (
     AccessPolicy,
-    LogAuditSink,
+    AuditSink,
+    DenyAllVerifier,
     Principal,
     PrincipalKind,
-    TrustedCallerPolicy,
+    SqlAuditSink,
+    VerifiedStaffPolicy,
 )
 from casepal_vault.store import RevealDenied, VaultStore
 
@@ -42,6 +46,12 @@ class VaultSettings(BaseSettings):
     blind_master_key: SecretStr = SecretStr("")  # hex, ≥ 32 bytes
     token_pseudonymizer: SecretStr = SecretStr("")
     token_api: SecretStr = SecretStr("")
+    # Staff tokens are verified here too (ADR-0022); same settings as the api.
+    staff_auth: str = Field(default="dev", validation_alias="CASEPAL_STAFF_AUTH")
+    dev_auth_key: SecretStr = Field(default=SecretStr(""), validation_alias="CASEPAL_DEV_AUTH_KEY")
+    entra_tenant_id: str = Field(default="", validation_alias="CASEPAL_ENTRA_TENANT_ID")
+    entra_api_audience: str = Field(default="", validation_alias="CASEPAL_ENTRA_API_AUDIENCE")
+    entra_require_mfa: bool = Field(default=False, validation_alias="CASEPAL_ENTRA_REQUIRE_MFA")
 
 
 PERMISSIONS: dict[str, frozenset[str]] = {
@@ -58,6 +68,9 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "shred",
             "document_keys",
             "match",  # analysis: drop public sources that name this case (ADR-0021)
+            "owner",
+            "export_keys",
+            "audit_read",
         }
     ),
 }
@@ -82,6 +95,14 @@ class TextIn(BaseModel):
 class PrincipalIn(BaseModel):
     kind: PrincipalKind
     subject_id: str = Field(min_length=1, max_length=128)
+    proof: str | None = Field(default=None, max_length=16_384, repr=False)  # staff bearer
+
+    def principal(self) -> Principal:
+        return Principal(self.kind, self.subject_id, self.proof)
+
+
+class OwnerIn(BaseModel):
+    principal: PrincipalIn
 
 
 class RevealIn(BaseModel):
@@ -129,16 +150,30 @@ def _key_provider(settings: VaultSettings) -> KeyProvider:
     return LocalKeyProvider(bytes.fromhex(settings.local_kek.get_secret_value()))
 
 
+def build_policy(settings: VaultSettings) -> AccessPolicy:
+    verifier = build_verifier(
+        settings.staff_auth,
+        dev_key_hex=settings.dev_auth_key.get_secret_value(),
+        tenant_id=settings.entra_tenant_id,
+        audiences=[a for a in settings.entra_api_audience.split(",") if a],
+        require_mfa=settings.entra_require_mfa,
+        deployed=settings.env.is_deployed,
+    )
+    return VerifiedStaffPolicy(verifier or DenyAllVerifier())
+
+
 def build_store(settings: VaultSettings, policy: AccessPolicy | None = None) -> VaultStore:
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     if settings.database_url.startswith("sqlite"):
         Base.metadata.create_all(engine)  # tests / ad-hoc; Postgres uses Alembic
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    audit: AuditSink = SqlAuditSink(SqlAuditLog(sessions, audit_event))
     return VaultStore(
-        sessionmaker(engine, expire_on_commit=False),
+        sessions,
         _key_provider(settings),
         bytes.fromhex(settings.blind_master_key.get_secret_value()),
-        policy or TrustedCallerPolicy(),  # M8: verified Entra token + case assignments
-        LogAuditSink(),
+        policy or build_policy(settings),
+        audit,
     )
 
 
@@ -206,7 +241,7 @@ def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
 
     @app.post("/v1/cases/{case_id}/reveal", dependencies=[allowed("reveal")])
     def reveal(case_id: str, body: RevealIn) -> dict[str, dict[str, str]]:
-        principal = Principal(body.principal.kind, body.principal.subject_id)
+        principal = body.principal.principal()
         try:
             return {"values": store.reveal(case_id, body.tokens, principal)}
         except RevealDenied:
@@ -219,7 +254,7 @@ def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
 
     @app.post("/v1/cases/{case_id}/raw-messages/read", dependencies=[allowed("raw_read")])
     def raw_read(case_id: str, body: RawReadIn) -> dict[str, str | None]:
-        principal = Principal(body.principal.kind, body.principal.subject_id)
+        principal = body.principal.principal()
         try:
             return {"text": store.read_raw_message(case_id, body.message_id, principal)}
         except RevealDenied:
@@ -245,7 +280,7 @@ def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
         dependencies=[allowed("document_keys")],
     )
     def unwrap_doc_key(case_id: str, document_id: str, body: DocKeyOpenIn) -> dict[str, str]:
-        principal = Principal(body.principal.kind, body.principal.subject_id)
+        principal = body.principal.principal()
         try:
             key = store.unwrap_document_key(
                 case_id, document_id, base64.b64decode(body.wrapped_b64), principal
@@ -264,7 +299,7 @@ def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
 
     @app.post("/v1/cases/{case_id}/drafts/{invitation_id}/read", dependencies=[allowed("draft")])
     def load_draft(case_id: str, invitation_id: str, body: DraftReadIn) -> dict[str, str | None]:
-        principal = Principal(body.principal.kind, body.principal.subject_id)
+        principal = body.principal.principal()
         try:
             return {"text": store.load_draft(case_id, invitation_id, principal)}
         except RevealDenied:
@@ -274,6 +309,48 @@ def create_app(store: VaultStore, settings: VaultSettings) -> FastAPI:
     def delete_draft(case_id: str, invitation_id: str) -> dict[str, str]:
         store.delete_draft(case_id, invitation_id)
         return {"status": "deleted"}
+
+    @app.post("/v1/cases/{case_id}/owner", dependencies=[allowed("owner")])
+    def bind_owner(case_id: str, body: OwnerIn) -> dict[str, str]:
+        try:
+            return {"owner": store.bind_owner(case_id, body.principal.principal())}
+        except RevealDenied:
+            raise HTTPException(status_code=403) from None
+
+    @app.post(
+        "/v1/cases/{case_id}/exports/{export_id}/key/wrap", dependencies=[allowed("export_keys")]
+    )
+    def wrap_export_key(case_id: str, export_id: str, body: DocKeyIn) -> dict[str, str]:
+        wrapped = store.wrap_export_key(case_id, export_id, base64.b64decode(body.key_b64))
+        return {"wrapped_b64": base64.b64encode(wrapped).decode()}
+
+    @app.post(
+        "/v1/cases/{case_id}/exports/{export_id}/key/unwrap", dependencies=[allowed("export_keys")]
+    )
+    def unwrap_export_key(case_id: str, export_id: str, body: DocKeyOpenIn) -> dict[str, str]:
+        try:
+            key = store.unwrap_export_key(
+                case_id, export_id, base64.b64decode(body.wrapped_b64), body.principal.principal()
+            )
+        except RevealDenied:
+            raise HTTPException(status_code=403) from None
+        return {"key_b64": base64.b64encode(key).decode()}
+
+    def _audit_log() -> SqlAuditLog:
+        sink = store.audit_sink
+        if not isinstance(sink, SqlAuditSink):
+            raise HTTPException(status_code=503, detail="audit_not_persistent")
+        return sink.log
+
+    @app.get("/v1/audit", dependencies=[allowed("audit_read")])
+    def audit_list(
+        case_id: str | None = None, after_seq: int = 0, limit: int = 200
+    ) -> dict[str, list[dict[str, object]]]:
+        return {"events": _audit_log().list(case_id=case_id, after_seq=after_seq, limit=limit)}
+
+    @app.get("/v1/audit/verify", dependencies=[allowed("audit_read")])
+    def audit_verify() -> dict[str, object]:
+        return _audit_log().verify().as_dict()
 
     @app.delete("/v1/cases/{case_id}", dependencies=[allowed("shred")])
     def shred(case_id: str) -> dict[str, str]:

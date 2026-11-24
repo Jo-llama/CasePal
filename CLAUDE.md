@@ -1,4 +1,4 @@
-# casepal — notes for Claude Code
+# CasePal — notes for Claude Code
 
 Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code.
 
@@ -11,6 +11,10 @@ Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code
 - `seal_pseudonymised` may only be called by the pseudonymiser after a clean second scan;
   `tests/architecture` enforces who may call which `seal_*`.
 - Only synthetic data in fixtures, prompts, logs, commits and examples.
+- Staff-side reveals carry the user's bearer as `Principal.proof`; the vault verifies it and the
+  case owner binding (ADR-0022). Never add a reveal path for staff without proof.
+- Audit with `AppAudit` / the vault sink: IDs, codes and pseudonyms only (validated).
+- Product name in prose/UI: CasePal. Identifiers (packages, env vars, services) stay lowercase.
 - Log with `casepal_core.logging.get_logger`; only allowlisted keys with matching patterns are
   emitted. Never log message bodies, document text or exception messages.
 - Every requirement in brief §2 gets a test first; leak-suite scenarios go in `tests/leak/`.
@@ -23,6 +27,7 @@ Read `docs/architecture.md` and `docs/adr/` before changing design-relevant code
 ## Commands (run inside WSL: `wsl.exe -e bash -lc 'cd ~/code/Jo-llama/CasePal && …'`)
 - `uv sync --all-packages`
 - Web: Node lives in `~/.local/node/bin` inside WSL; `pnpm install`, `pnpm lint|typecheck|test|build`
+  (apps: `intake-web` on :3000, `staff-web` on :3001)
 - Next.js 16: read `apps/intake-web/node_modules/next/dist/docs/` before using unfamiliar APIs
 - `uv run pytest` / `uv run pytest -m leak` / `uv run pytest -m "not slow"`
 - Eval set: `uv run pytest -m eval tests/eval -s -p no:logging` → `.data/eval-report.json`

@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from cryptography.exceptions import InvalidTag
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -27,7 +28,14 @@ from casepal_core.pii import (
     variants,
 )
 from casepal_vault import crypto
-from casepal_vault.models import CaseKey, RawDraft, RawMessage, VaultEntry, VaultVariant
+from casepal_vault.models import (
+    CaseKey,
+    CaseOwner,
+    RawDraft,
+    RawMessage,
+    VaultEntry,
+    VaultVariant,
+)
 from casepal_vault.policy import (
     REVEAL_KINDS,
     AccessPolicy,
@@ -78,6 +86,27 @@ class VaultStore:
         self._policy = policy
         self._audit = audit
         self._dek_cache: OrderedDict[str, bytes] = OrderedDict()
+
+    @property
+    def audit_sink(self) -> AuditSink:
+        return self._audit
+
+    def audit_events(
+        self, case_id: str | None = None, after_seq: int = 0, limit: int = 200
+    ) -> list[dict[str, object]]:
+        """Same interface as the HTTP client (in-process use in tests)."""
+        log = getattr(self._audit, "log", None)
+        if log is None:
+            return []
+        return list(log.list(case_id=case_id, after_seq=after_seq, limit=limit))
+
+    def audit_verify(self) -> dict[str, object]:
+        log = getattr(self._audit, "log", None)
+        return (
+            {"ok": True, "rows": 0, "first_broken_seq": None}
+            if log is None
+            else log.verify().as_dict()
+        )
 
     def __repr__(self) -> str:
         return "VaultStore(***)"
@@ -317,10 +346,44 @@ class VaultStore:
 
     # ---- reveal -------------------------------------------------------------------------
 
+    # ---- case owner (ADR-0022) ----------------------------------------------------------
+
+    def owner(self, case_id: str) -> str | None:
+        with self._sessions() as s:
+            row = s.get(CaseOwner, case_id)
+            return row.lawyer_oid if row else None
+
+    def bind_owner(self, case_id: str, principal: Principal) -> str:
+        """Bind a case to its handling lawyer (verified token). Idempotent for the same lawyer;
+        a different lawyer is refused (handover needs the current owner, not built yet)."""
+        allowed = self._policy.can_bind_owner(principal)
+        current = self.owner(case_id)
+        if allowed and current is not None and current != principal.subject_id:
+            allowed = False
+        self._audit.record(
+            AuditEvent(
+                "owner.bind",
+                "allowed" if allowed else "denied",
+                case_id,
+                principal.kind.value,
+                principal.subject_id,
+            )
+        )
+        if not allowed:
+            raise RevealDenied("owner_bind")
+        if current is None:
+            with self._sessions.begin() as s:
+                s.add(CaseOwner(case_id=case_id, lawyer_oid=principal.subject_id))
+        return principal.subject_id
+
+    # ---- reveal -------------------------------------------------------------------------
+
     def _authorise(
         self, action: str, principal: Principal, case_id: str, tokens: Sequence[str]
     ) -> None:
-        allowed = principal.kind in REVEAL_KINDS and self._policy.can_reveal(principal, case_id)
+        allowed = principal.kind in REVEAL_KINDS and self._policy.can_reveal(
+            principal, case_id, self.owner(case_id)
+        )
         self._audit.record(
             AuditEvent(
                 action=action,
@@ -418,7 +481,7 @@ class VaultStore:
             allowed = True
         else:
             allowed = principal.kind is PrincipalKind.HANDLING_LAWYER and self._policy.can_reveal(
-                principal, case_id
+                principal, case_id, self.owner(case_id)
             )
         self._audit.record(
             AuditEvent(
@@ -427,7 +490,8 @@ class VaultStore:
                 case_id,
                 principal.kind.value,
                 principal.subject_id,
-                (document_id,),
+                target_type="document",
+                target_id=document_id,
             )
         )
         if not allowed:
@@ -436,7 +500,53 @@ class VaultStore:
             dek = self._dek(s, case_id, create=False)
         if dek is None:
             raise RevealDenied("case_shredded")
-        return crypto.unwrap_with(dek, wrapped, f"{case_id}|doc|{document_id}")
+        try:
+            return crypto.unwrap_with(dek, wrapped, f"{case_id}|doc|{document_id}")
+        except InvalidTag:  # wrong case, wrong purpose or tampered
+            raise RevealDenied("invalid_wrapped_key") from None
+
+    # ---- export packages (ADR-0022) -------------------------------------------------------
+
+    def wrap_export_key(self, case_id: str, export_id: str, key: bytes) -> bytes:
+        """Key of a released export package, wrapped with the case DEK under its own purpose
+        (a document key cannot be opened as an export key and vice versa)."""
+        if len(key) != 32:
+            raise ValueError("export key must be 32 bytes")
+        with self._sessions.begin() as s:
+            dek = self._require_dek(s, case_id)
+        return crypto.wrap_with(dek, key, f"{case_id}|export|{export_id}")
+
+    def unwrap_export_key(
+        self, case_id: str, export_id: str, wrapped: bytes, principal: Principal
+    ) -> bytes:
+        """The handling lawyer (verified, owner) or the DMS integration (verified app token)."""
+        if principal.kind is PrincipalKind.EXPORT_INTEGRATION:
+            allowed = self._policy.can_open_export(principal)
+        else:
+            allowed = principal.kind is PrincipalKind.HANDLING_LAWYER and self._policy.can_reveal(
+                principal, case_id, self.owner(case_id)
+            )
+        self._audit.record(
+            AuditEvent(
+                "open_export",
+                "allowed" if allowed else "denied",
+                case_id,
+                principal.kind.value,
+                principal.subject_id,
+                target_type="export",
+                target_id=export_id,
+            )
+        )
+        if not allowed:
+            raise RevealDenied("open_export")
+        with self._sessions() as s:
+            dek = self._dek(s, case_id, create=False)
+        if dek is None:
+            raise RevealDenied("case_shredded")
+        try:
+            return crypto.unwrap_with(dek, wrapped, f"{case_id}|export|{export_id}")
+        except InvalidTag:  # wrong case, wrong purpose or tampered
+            raise RevealDenied("invalid_wrapped_key") from None
 
     # ---- drafts -------------------------------------------------------------------------
 
@@ -480,5 +590,6 @@ class VaultStore:
             s.execute(delete(RawMessage).where(RawMessage.case_id == case_id))
             s.execute(delete(RawDraft).where(RawDraft.case_id == case_id))
             s.execute(delete(CaseKey).where(CaseKey.case_id == case_id))
+            s.execute(delete(CaseOwner).where(CaseOwner.case_id == case_id))
         self._dek_cache.pop(case_id, None)
         self._audit.record(AuditEvent("shred_case", "allowed", case_id, "service", actor))

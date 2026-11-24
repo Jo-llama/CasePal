@@ -204,7 +204,7 @@ class LLMClient:
     def tool_arguments(self, call: ToolCall, case_id: str) -> dict[str, ModelOutput]:
         """Parse a tool call's JSON arguments; every string field comes back sealed as
         ModelOutput of this case (the model produced it). Non-string fields are rejected:
-        tool schemas in casepal only use strings. Raises ValueError on invalid input."""
+        tool schemas in CasePal only use strings. Raises ValueError on invalid input."""
         import json
 
         if type(call.arguments) is not ModelOutput or not self._receipts.verify(call.arguments):

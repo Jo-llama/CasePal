@@ -1,4 +1,4 @@
-"""The only place casepal calls a language model (ADR-0002).
+"""The only place CasePal calls a language model (ADR-0002).
 
 Import ``LLMClient`` and the request types from here. Backends live in ``casepal_llm.backends``
 and must not be imported outside this package (architecture test).

@@ -2,7 +2,7 @@
 name = "casepal-llm"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-description = "The only place casepal calls a language model (ADR-0002)."
+description = "The only place CasePal calls a language model (ADR-0002)."
 dependencies = [
     "casepal-core",
     "openai>=1.55",

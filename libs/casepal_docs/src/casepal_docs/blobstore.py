@@ -6,7 +6,7 @@ import contextlib
 from dataclasses import dataclass, field
 from typing import Protocol
 
-CONTAINERS = ("originals", "redacted")
+CONTAINERS = ("originals", "redacted", "exports", "audit")
 
 
 class BlobNotFound(LookupError):

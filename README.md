@@ -1,4 +1,4 @@
-# casepal
+# CasePal
 
 Secure client intake for German law firms. A client is invited by the handling lawyer, talks to an
 intake agent that collects the facts of the case, and confirms a summary; the lawyer receives a
@@ -20,8 +20,8 @@ legal advice to the client (RDG).
 | M5 Documents: scan, OCR, redaction, cross-check | done |
 | M6 Legal sources and search index | done |
 | M7 Analysis, citation verification, report | done |
-| M8 Staff panel, Entra ID, audit, retention | next |
-| M9 | see architecture.md |
+| M8 Staff panel, Entra ID, audit, retention, export API | done |
+| M9 Bicep, deployment | next |
 
 ## Local development
 
@@ -68,6 +68,18 @@ uv run pytest -m live libs/casepal_legal   # live contract checks (nightly in CI
 
 The worker also runs the ingestion nightly (`CASEPAL_LEGAL_INGEST_CRON`).
 
+### Staff panel (M8)
+
+```bash
+docker compose up -d --build staff-web          # http://localhost:3001
+uv run python -m casepal_api.devtoken --oid lawyer-1 --role HandlingLawyer   # paste on /login
+uv run python -m casepal_api.devtoken --oid admin-1 --role Admin
+uv run python -m casepal_api.devtoken --oid dms-1 --role Export.Read --app   # DMS integration
+curl -H "Authorization: Bearer $DMS" http://localhost:8000/export/v1/packages
+```
+
+In Azure the panel signs in with Microsoft Entra ID (`NEXT_PUBLIC_STAFF_AUTH=entra`).
+
 ### Analysis report
 
 After the client confirms the summary, the worker prepares the report. As handling lawyer:
@@ -91,6 +103,7 @@ libs/casepal_core     settings, sealed text types, prompt registry, PII-safe log
 libs/casepal_llm      the only place model calls are made; leak interceptor; mock backend
 services/api          FastAPI: staff API, client links/OTP/sessions, intake gate, review queue
 apps/intake-web       Next.js client intake (link entry, code, chat, summary, confirmation)
+apps/staff-web        Next.js staff panel (cases, reveal, reports, export, audit, admin)
 config/templates/     case-type templates (facts, hints, document checklist)
 services/worker       worker image: documents (Tesseract) + nightly legal ingestion
 libs/casepal_docs     storage, malware scan, text/OCR extraction, redaction

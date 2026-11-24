@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from email.message import EmailMessage
 from typing import Protocol
 
-OTP_TEXT_DE = "Ihr casepal-Zugangscode lautet {code}. Er ist {minutes} Minuten gültig."
+OTP_TEXT_DE = "Ihr CasePal-Zugangscode lautet {code}. Er ist {minutes} Minuten gültig."
 
 
 class Notifier(Protocol):

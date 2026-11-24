@@ -38,8 +38,19 @@ class ApiSettings(Settings):
     ocr: str = Field(default="tesseract", pattern=r"^(tesseract|none)$")
     jobs: str = Field(default="inprocess", pattern=r"^(inprocess|immediate|procrastinate)$")
 
-    # Staff auth. Local/CI only: HS256 dev tokens (python -m casepal_api.devtoken).
+    # Staff auth (ADR-0022). entra: Microsoft Entra ID access tokens (required when deployed);
+    # dev: HS256 dev tokens for local/CI (python -m casepal_api.devtoken).
+    staff_auth: str = Field(default="dev", pattern=r"^(dev|entra)$")
     dev_auth_key: SecretStr = SecretStr("")
+    entra_tenant_id: str = ""
+    entra_api_audience: str = ""  # comma-separated: "api://casepal,<client id>"
+    entra_require_mfa: bool = False  # MFA is enforced by Conditional Access; claim check optional
+
+    # Retention (brief §5, §8; ADR-0016)
+    retention_days: int = Field(default=183, ge=0, le=3650)  # after closing: ~6 months
+    stale_case_days: int = Field(default=180, ge=7, le=3650)  # never submitted, no activity
+    # Export packages for the DMS (ADR-0022)
+    export_ttl_days: int = Field(default=14, ge=1, le=90)
 
     # Notifications. local: SMTP to Mailpit (both channels); deployed: Azure Communication
     # Services (M9).
@@ -52,8 +63,10 @@ class ApiSettings(Settings):
     @model_validator(mode="after")
     def _check_api_invariants(self) -> ApiSettings:
         if self.env.is_deployed:
-            if self.dev_auth_key.get_secret_value():
-                raise ValueError("dev auth is not allowed in deployed environments")
+            if self.dev_auth_key.get_secret_value() or self.staff_auth != "entra":
+                raise ValueError("deployed environments must use Entra ID staff auth")
+            if not (self.entra_tenant_id and self.entra_api_audience):
+                raise ValueError("Entra tenant and API audience are required when deployed")
             if not self.cookie_secure:
                 raise ValueError("cookies must be Secure when deployed")
             if self.scanner == "stub":

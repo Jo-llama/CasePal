@@ -9,6 +9,7 @@ Authorisation (brief §5):
 """
 
 import asyncio
+import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from casepal_api.analysis.deadlines import compute as compute_deadlines
 from casepal_api.analysis.render import reidentified, to_docx, to_pdf, tokens_in
+from casepal_api.audit import AppAudit
 from casepal_api.auth import AuthError, StaffPrincipal, StaffRole
 from casepal_api.db import (
     Case,
@@ -26,12 +28,15 @@ from casepal_api.db import (
     CaseAssignment,
     ClientInvitation,
     Fact,
+    Message,
     Pseudonym,
     Report,
     StaffUser,
 )
+from casepal_api.exports import ExportError
 from casepal_api.links import IntakeError
 from casepal_api.services import Services
+from casepal_core.audit import merge
 from casepal_core.logging import get_logger
 from casepal_core.pii import EntityType, RoleLabel
 from casepal_legal.holidays import Bundesland
@@ -55,13 +60,30 @@ def staff(request: Request, authorization: Annotated[str, Header()] = "") -> Sta
     if not bearer:
         raise HTTPException(status_code=401)
     try:
-        return services(request).authenticator.authenticate(bearer)
+        principal = services(request).authenticator.authenticate(bearer)
     except AuthError:
         raise HTTPException(status_code=401) from None
+    if principal.app_only:  # integrations use /export, never staff routes
+        raise HTTPException(status_code=403)
+    return principal
 
 
 Svc = Annotated[Services, Depends(services)]
 Staff = Annotated[StaffPrincipal, Depends(staff)]
+
+
+def lawyer_principal(principal: StaffPrincipal) -> Principal:
+    """Vault principal with the user's bearer as proof: the vault verifies it itself."""
+    return Principal(PrincipalKind.HANDLING_LAWYER, principal.oid, principal.token)
+
+
+class _NoAudit:
+    def staff(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
+def audit(svc: Services) -> AppAudit | _NoAudit:
+    return svc.audit if svc.audit is not None else _NoAudit()
 
 
 def _user_id(s: Session, oid: str) -> str:
@@ -119,9 +141,15 @@ def create_case(body: CaseIn, svc: Svc, principal: Staff) -> dict[str, str]:
     template = svc.templates.get(body.template_id)
     if template is None:
         raise HTTPException(status_code=422, detail="unknown_template")
+    case_id = str(uuid.uuid4())
+    try:  # the vault binds the case to this lawyer (verified token, ADR-0022)
+        svc.vault.bind_owner(case_id, lawyer_principal(principal))
+    except RevealDenied:
+        raise HTTPException(status_code=403) from None
     with svc.sessions.begin() as s:
         user_id = _user_id(s, principal.oid)
         case = Case(
+            id=case_id,
             reference=body.reference,
             template_id=template.id,
             template_version=template.version,
@@ -133,6 +161,7 @@ def create_case(body: CaseIn, svc: Svc, principal: Staff) -> dict[str, str]:
         s.add(CaseAssignment(case_id=case.id, staff_user_id=user_id, role=LAWYER))
         case_id = case.id
     _log.info("case.created", case_id=case_id)
+    audit(svc).staff(principal, "case.created", case_id=case_id, template=template.id)
     return {"id": case_id, "status": "draft"}
 
 
@@ -181,6 +210,11 @@ def get_case(case_id: str, svc: Svc, principal: Staff) -> dict[str, object]:
             "reference": case.reference,
             "template_id": case.template_id,
             "status": case.status,
+            "my_role": _assignment_role(s, case_id, _user_id(s, principal.oid)),
+            "bundesland": case.bundesland,
+            "created_at": case.created_at.isoformat(),
+            "closed_at": case.closed_at.isoformat() if case.closed_at else None,
+            "purge_after": case.purge_after.isoformat() if case.purge_after else None,
             "participants": [
                 {
                     "token": p.token,
@@ -241,6 +275,13 @@ async def add_participant(
         elif body.role and existing.role_label is None:
             existing.role_label = body.role.value
     _log.info("participant.added", case_id=case_id, pseudonym=token)
+    audit(svc).staff(
+        principal,
+        "participant.added",
+        case_id=case_id,
+        tokens=[token],
+        entity_type=body.entity_type.value.lower(),
+    )
     return {"token": token}
 
 
@@ -259,6 +300,7 @@ def assign(case_id: str, body: AssignmentIn, svc: Svc, principal: Staff) -> dict
         user_id = _user_id(s, body.oid)
         if _assignment_role(s, case_id, user_id) is None:
             s.add(CaseAssignment(case_id=case_id, staff_user_id=user_id, role=ASSISTANT))
+    audit(svc).staff(principal, "assignment.added", case_id=case_id, target=("staff", body.oid))
     return {"status": "assigned"}
 
 
@@ -284,6 +326,13 @@ def create_invitation(
         )
     except IntakeError:
         raise HTTPException(status_code=422, detail="invalid_recipient_or_destination") from None
+    audit(svc).staff(
+        principal,
+        "invitation.created",
+        case_id=case_id,
+        target=("invitation", created.invitation_id),
+        channel=body.channel,
+    )
     # The link is returned exactly once, for the lawyer to send. It is not stored anywhere.
     return {
         "id": created.invitation_id,
@@ -302,6 +351,9 @@ def revoke_invitation(
         svc.links.revoke(case_id, invitation_id, user_id)
     except IntakeError:
         raise HTTPException(status_code=404) from None
+    audit(svc).staff(
+        principal, "invitation.revoked", case_id=case_id, target=("invitation", invitation_id)
+    )
     return {"status": "revoked"}
 
 
@@ -353,14 +405,15 @@ def original_document(case_id: str, document_id: str, svc: Svc, principal: Staff
     with svc.sessions.begin() as s:
         _require(s, principal, case_id, write=True)
     try:
-        found = svc.documents.original(
-            case_id, document_id, Principal(PrincipalKind.HANDLING_LAWYER, principal.oid)
-        )
+        found = svc.documents.original(case_id, document_id, lawyer_principal(principal))
     except RevealDenied:
         raise HTTPException(status_code=404) from None
     if found is None:
         raise HTTPException(status_code=404)
     data, kind = found
+    audit(svc).staff(
+        principal, "document.original_downloaded", case_id=case_id, target=("document", document_id)
+    )
     return Response(
         data,
         media_type=_MEDIA.get(kind, "application/octet-stream"),
@@ -390,6 +443,7 @@ async def start_report(case_id: str, svc: Svc, principal: Staff) -> dict[str, st
     with svc.sessions.begin() as s:
         user_id = _require(s, principal, case_id, write=True)
     report_id = svc.analysis.create(case_id, "staff", requested_by=user_id)
+    audit(svc).staff(principal, "report.requested", case_id=case_id, target=("report", report_id))
     await svc.analysis_jobs.enqueue(report_id)
     with svc.sessions() as s:
         report = s.get(Report, report_id)
@@ -427,16 +481,17 @@ def _report_content(
         return content
     tokens = sorted(tokens_in(content))
     try:
-        mapping = (
-            svc.vault.reveal(
-                case_id, tokens, Principal(PrincipalKind.HANDLING_LAWYER, principal.oid)
-            )
-            if tokens
-            else {}
-        )
+        mapping = svc.vault.reveal(case_id, tokens, lawyer_principal(principal)) if tokens else {}
     except RevealDenied:
         raise HTTPException(status_code=404) from None
     _log.info("report.revealed", case_id=case_id, report_id=report_id, count=len(mapping))
+    audit(svc).staff(
+        principal,
+        "report.viewed_real",
+        case_id=case_id,
+        target=("report", report_id),
+        tokens=sorted(mapping),
+    )
     return reidentified(content, mapping)  # type: ignore[no-any-return]
 
 
@@ -471,6 +526,14 @@ def export_report(
     media, render = _EXPORTS[fmt]
     data = render(content, view)
     _log.info("report.exported", case_id=case_id, report_id=report_id, status=f"{fmt}_{view}")
+    audit(svc).staff(
+        principal,
+        "report.downloaded",
+        case_id=case_id,
+        target=("report", report_id),
+        format=fmt,
+        view=view,
+    )
     return Response(
         data,
         media_type=media,
@@ -496,6 +559,12 @@ def set_bundesland(
         if case is None:  # pragma: no cover - _require checked it
             raise HTTPException(status_code=404)
         case.bundesland = body.bundesland.value if body.bundesland else None
+    audit(svc).staff(
+        principal,
+        "case.bundesland_set",
+        case_id=case_id,
+        bundesland=(body.bundesland.value.lower() if body.bundesland else "none"),
+    )
     if svc.deadlines is not None:
         svc.deadlines.check(case_id)
     return {"bundesland": body.bundesland.value if body.bundesland else None}
@@ -545,4 +614,196 @@ def acknowledge_alert(case_id: str, alert_id: str, svc: Svc, principal: Staff) -
         if alert is None or alert.case_id != case_id:
             raise HTTPException(status_code=404)
         alert.acknowledged_at = datetime.now(UTC)
+    audit(svc).staff(principal, "alert.acknowledged", case_id=case_id, target=("alert", alert_id))
     return {"status": "acknowledged"}
+
+
+# ---- M8: panel endpoints -------------------------------------------------------------------
+
+
+@router.get("/me")
+def me(principal: Staff) -> dict[str, object]:
+    return {"oid": principal.oid, "roles": sorted(r.value for r in principal.roles)}
+
+
+def _mapping(
+    svc: Services, principal: StaffPrincipal, case_id: str, tokens: set[str]
+) -> dict[str, str]:
+    if not tokens:
+        return {}
+    try:
+        return svc.vault.reveal(case_id, sorted(tokens), lawyer_principal(principal))
+    except RevealDenied:
+        raise HTTPException(status_code=404) from None
+
+
+def _view(view: str) -> str:
+    if view not in ("pseudonymised", "real"):
+        raise HTTPException(status_code=422, detail="invalid_view")
+    return view
+
+
+@router.get("/cases/{case_id}/facts")
+def case_facts(
+    case_id: str, svc: Svc, principal: Staff, view: str = "pseudonymised"
+) -> dict[str, object]:
+    """Current facts with source and certainty. ``view=real``: handling lawyer only (vault)."""
+    _view(view)
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=(view == "real"))
+        case = s.get(Case, case_id)
+        facts = s.scalars(
+            select(Fact)
+            .where(Fact.case_id == case_id, Fact.superseded_by.is_(None))
+            .order_by(Fact.created_at)
+        ).all()
+        template = svc.templates.get(case.template_id) if case else None
+        labels = {f.key: f.report_label for f in template.facts} if template else {}
+        rows = [
+            {
+                "id": f.id,
+                "key": f.key,
+                "label": labels.get(f.key, f.key),
+                "value": f.value,
+                "certainty": f.certainty,
+                "status": f.status,
+                "source": f.source_kind,
+                "page": f.source_page,
+            }
+            for f in facts
+        ]
+    if view == "real":
+        mapping = _mapping(svc, principal, case_id, tokens_in(rows))
+        rows = reidentified(rows, mapping)
+        audit(svc).staff(principal, "facts.viewed_real", case_id=case_id, tokens=sorted(mapping))
+    return {"view": view, "facts": rows}
+
+
+@router.get("/cases/{case_id}/messages")
+def case_messages(
+    case_id: str, svc: Svc, principal: Staff, view: str = "pseudonymised"
+) -> dict[str, object]:
+    """Chat transcript (pseudonymised as stored; real values for the handling lawyer)."""
+    _view(view)
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=(view == "real"))
+        messages = s.scalars(
+            select(Message).where(Message.case_id == case_id).order_by(Message.seq)
+        ).all()
+        rows = [
+            {
+                "seq": m.seq,
+                "sender": m.sender,
+                "status": m.status,
+                "text": m.text if m.status == "accepted" else None,
+                "created_at": m.created_at.isoformat(),
+            }
+            for m in messages
+        ]
+    if view == "real":
+        mapping = _mapping(svc, principal, case_id, tokens_in(rows))
+        rows = reidentified(rows, mapping)
+        audit(svc).staff(principal, "messages.viewed_real", case_id=case_id, tokens=sorted(mapping))
+    return {"view": view, "messages": rows}
+
+
+class CloseIn(BaseModel):
+    purge_in_days: int | None = Field(default=None, ge=0, le=3650)
+
+
+@router.post("/cases/{case_id}/close")
+def close_case(case_id: str, body: CloseIn, svc: Svc, principal: Staff) -> dict[str, str]:
+    """Handling lawyer: close the case; it is purged after the retention period (ADR-0016)."""
+    if svc.retention is None:
+        raise HTTPException(status_code=503)
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+    purge_after = svc.retention.close(case_id, body.purge_in_days)
+    audit(svc).staff(
+        principal, "case.closed", case_id=case_id, purge_after=purge_after.date().isoformat()
+    )
+    return {"status": "closed", "purge_after": purge_after.isoformat()}
+
+
+@router.post("/cases/{case_id}/reopen")
+def reopen_case(case_id: str, svc: Svc, principal: Staff) -> dict[str, str]:
+    if svc.retention is None:
+        raise HTTPException(status_code=503)
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+    try:
+        svc.retention.reopen(case_id)
+    except LookupError:
+        raise HTTPException(status_code=409, detail="not_closed") from None
+    audit(svc).staff(principal, "case.reopened", case_id=case_id)
+    return {"status": "reopened"}
+
+
+@router.get("/cases/{case_id}/audit")
+def case_audit(case_id: str, svc: Svc, principal: Staff) -> dict[str, object]:
+    """Handling lawyer: who did what in this case, from both audit chains (IDs/pseudonyms)."""
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+    app_events = svc.audit.log.list(case_id=case_id, limit=1000) if svc.audit else []
+    vault_events = svc.vault.audit_events(case_id=case_id, limit=1000)
+    return {"events": merge(app_events, vault_events, source_names=["app", "vault"])}
+
+
+class ExportIn(BaseModel):
+    report_id: str = Field(min_length=1, max_length=36)
+
+
+@router.post("/cases/{case_id}/exports", status_code=201)
+def release_export(case_id: str, body: ExportIn, svc: Svc, principal: Staff) -> dict[str, object]:
+    """Handling lawyer: release a report with real values for the DMS (ADR-0022)."""
+    if svc.exports is None:
+        raise HTTPException(status_code=503)
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+    try:
+        row = svc.exports.release(case_id, body.report_id, lawyer_principal(principal))
+    except ExportError as exc:
+        raise HTTPException(status_code=404 if exc.reason == "not_found" else 409,
+                            detail=exc.reason) from None  # fmt: skip
+    except RevealDenied:
+        raise HTTPException(status_code=404) from None
+    audit(svc).staff(
+        principal,
+        "export.released",
+        case_id=case_id,
+        target=("export", row["id"]),
+        report=body.report_id,
+    )
+    return row
+
+
+@router.get("/cases/{case_id}/exports")
+def list_exports(case_id: str, svc: Svc, principal: Staff) -> dict[str, object]:
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+    return {"exports": svc.exports.for_case(case_id) if svc.exports else []}
+
+
+@router.get("/cases/{case_id}/exports/{export_id}/download")
+def download_export(case_id: str, export_id: str, svc: Svc, principal: Staff) -> Response:
+    if svc.exports is None:
+        raise HTTPException(status_code=503)
+    with svc.sessions.begin() as s:
+        _require(s, principal, case_id, write=True)
+    try:
+        found_case, package = svc.exports.open(
+            export_id, lawyer_principal(principal), mark_fetched=False
+        )
+    except (ExportError, RevealDenied):
+        raise HTTPException(status_code=404) from None
+    if found_case != case_id:
+        raise HTTPException(status_code=404)
+    audit(svc).staff(principal, "export.downloaded", case_id=case_id, target=("export", export_id))
+    return Response(
+        package,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="export-{export_id[:8]}.zip"',
+            "Cache-Control": "no-store",
+        },
+    )

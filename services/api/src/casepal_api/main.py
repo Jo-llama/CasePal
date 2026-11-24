@@ -1,4 +1,4 @@
-"""casepal API (FastAPI): staff API, client intake entry, PII-safe access log."""
+"""CasePal API (FastAPI): staff API, client intake entry, PII-safe access log."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.routing import Match
 
-from casepal_api.routes import intake, staff
+from casepal_api.routes import admin, export_api, intake, staff
 from casepal_api.services import Services, build_services
 from casepal_api.settings import ApiSettings
 from casepal_core.logging import configure_logging, get_logger
@@ -43,7 +43,7 @@ def create_app(settings: ApiSettings | None = None, services: Services | None = 
     settings = settings or ApiSettings()
     configure_logging()
     app = FastAPI(
-        title="casepal",
+        title="CasePal",
         docs_url=None if settings.env.is_deployed else "/docs",
         redoc_url=None,
         openapi_url=None if settings.env.is_deployed else "/openapi.json",
@@ -52,6 +52,8 @@ def create_app(settings: ApiSettings | None = None, services: Services | None = 
     app.state.services = services or build_services(settings)
     app.state.llm = app.state.services.llm
     app.include_router(staff.router)
+    app.include_router(admin.router)
+    app.include_router(export_api.router)
     app.include_router(intake.router)
 
     @app.middleware("http")

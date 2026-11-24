@@ -10,6 +10,14 @@ import httpx
 
 from casepal_core.pii import DictMatch, EntityType, RoleLabel
 from casepal_vault.policy import Principal
+from casepal_vault.store import RevealDenied
+
+
+def _principal(principal: Principal) -> dict[str, object]:
+    data: dict[str, object] = {"kind": principal.kind.value, "subject_id": principal.subject_id}
+    if principal.proof:
+        data["proof"] = principal.proof
+    return data
 
 
 class VaultUnavailable(RuntimeError):
@@ -28,9 +36,12 @@ class VaultHttpClient:
     def _post(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         try:
             response = self._http.post(path, json=payload)
-            response.raise_for_status()
         except httpx.HTTPError as exc:
             raise VaultUnavailable(type(exc).__name__) from None
+        if response.status_code == 403:
+            raise RevealDenied("forbidden")  # the vault refused (and audited) the request
+        if response.status_code >= 400:
+            raise VaultUnavailable(f"http_{response.status_code}")
         data: dict[str, object] = response.json()
         return data
 
@@ -96,7 +107,7 @@ class VaultApiClient(VaultHttpClient):
             f"/v1/cases/{case_id}/reveal",
             {
                 "tokens": list(tokens),
-                "principal": {"kind": principal.kind.value, "subject_id": principal.subject_id},
+                "principal": _principal(principal),
             },
         )
         values = data["values"]
@@ -108,7 +119,7 @@ class VaultApiClient(VaultHttpClient):
             f"/v1/cases/{case_id}/raw-messages/read",
             {
                 "message_id": message_id,
-                "principal": {"kind": principal.kind.value, "subject_id": principal.subject_id},
+                "principal": _principal(principal),
             },
         )
         text = data.get("text")
@@ -128,10 +139,59 @@ class VaultApiClient(VaultHttpClient):
             f"/v1/cases/{case_id}/documents/{document_id}/key/unwrap",
             {
                 "wrapped_b64": base64.b64encode(wrapped).decode(),
-                "principal": {"kind": principal.kind.value, "subject_id": principal.subject_id},
+                "principal": _principal(principal),
             },
         )
         return base64.b64decode(str(data["key_b64"]))
+
+    def bind_owner(self, case_id: str, principal: Principal) -> str:
+        return str(
+            self._post(f"/v1/cases/{case_id}/owner", {"principal": _principal(principal)})["owner"]
+        )
+
+    def wrap_export_key(self, case_id: str, export_id: str, key: bytes) -> bytes:
+        data = self._post(
+            f"/v1/cases/{case_id}/exports/{export_id}/key/wrap",
+            {"key_b64": base64.b64encode(key).decode()},
+        )
+        return base64.b64decode(str(data["wrapped_b64"]))
+
+    def unwrap_export_key(
+        self, case_id: str, export_id: str, wrapped: bytes, principal: Principal
+    ) -> bytes:
+        data = self._post(
+            f"/v1/cases/{case_id}/exports/{export_id}/key/unwrap",
+            {"wrapped_b64": base64.b64encode(wrapped).decode(), "principal": _principal(principal)},
+        )
+        return base64.b64decode(str(data["key_b64"]))
+
+    def audit_events(
+        self, case_id: str | None = None, after_seq: int = 0, limit: int = 200
+    ) -> list[dict[str, object]]:
+        params: dict[str, str | int] = {"after_seq": after_seq, "limit": limit}
+        if case_id:
+            params["case_id"] = case_id
+        try:
+            response = self._http.get("/v1/audit", params=params)
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise VaultUnavailable(type(exc).__name__) from None
+        return list(response.json()["events"])
+
+    def audit_verify(self) -> dict[str, object]:
+        try:
+            response = self._http.get("/v1/audit/verify")
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise VaultUnavailable(type(exc).__name__) from None
+        return dict(response.json())
+
+    def shred_case(self, case_id: str, *, actor: str) -> None:
+        try:
+            response = self._http.delete(f"/v1/cases/{case_id}")
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise VaultUnavailable(type(exc).__name__) from None
 
     def reveal_contact(self, case_id: str, token: str, *, purpose: str) -> str:
         data = self._post(

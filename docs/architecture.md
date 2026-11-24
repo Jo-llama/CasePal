@@ -1,6 +1,6 @@
-# casepal — architecture overview
+# CasePal — architecture overview
 
-casepal is a secure client-intake tool for a German law firm. A client (Mandant) is invited by the
+CasePal is a secure client-intake tool for a German law firm. A client (Mandant) is invited by the
 handling lawyer, talks to an intake agent that collects the facts of the case, uploads documents,
 and confirms a summary. An analysis engine then produces working material for the lawyer. The
 client never receives legal advice from the system (RDG).
@@ -12,8 +12,8 @@ third party — ever reaches an LLM.**
 
 - **Single-tenant**: one deployment, one Entra ID tenant and one key hierarchy per firm.
 - Azure, Germany West Central. Azure OpenAI only as a Data Zone EU deployment.
-- casepal is **not the system of record**. The report is exported to the firm's DMS / case
-  management system; after the retention period casepal keeps only the audit log (which holds no
+- CasePal is **not the system of record**. The report is exported to the firm's DMS / case
+  management system; after the retention period CasePal keeps only the audit log (which holds no
   personal data).
 
 ## Components
@@ -193,3 +193,19 @@ Known gaps:
   measured by the eval model layer once an Azure deployment exists (M9).
 - Issue selection by keyword triggers (measured by the eval set); Kündigung catalogue only.
 - No staff UI yet: reports are reached through the staff API (M8 builds the panel).
+
+## Status after M8 — staff panel, Entra ID, audit, retention, export
+
+`apps/staff-web` (separate app, port 3001 locally): cases, participants and links, facts and
+transcript (real names on demand for the handling lawyer), documents (redacted / original),
+reports (Gutachten with citation status, PDF/DOCX), DMS release, deadlines and alerts, Bundesland,
+close / reopen, case audit; admin page with global audit and chain verification. Staff tokens are
+verified by the api *and* the vault; every reveal requires the case's bound lawyer. Append-only,
+hash-chained audit in both databases; nightly purge after the retention period; export API for
+the DMS. See ADR-0022.
+
+Known gaps:
+- Vault audit rows are not yet mirrored to blob storage; WORM policies and managed identities
+  come with the Azure deployment (M9).
+- Lawyer handover is designed (owner rebinding) but has no endpoint yet.
+- The vault accepts the api's token audience (forwarded delegated token); on-behalf-of in M9.

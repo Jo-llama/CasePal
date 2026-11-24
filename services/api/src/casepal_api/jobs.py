@@ -49,6 +49,22 @@ async def run_analysis(report_id: str) -> None:
         await engine.run(report_id)
 
 
+RETENTION_CRON = os.environ.get("CASEPAL_RETENTION_CRON", "47 2 * * *")
+
+
+@app.periodic(cron=RETENTION_CRON, periodic_id="retention_nightly", tzinfo="Europe/Berlin")
+@app.task(name="purge_and_expire", queue="analysis", queueing_lock="purge_and_expire")
+async def purge_and_expire(timestamp: int) -> None:
+    """Retention (ADR-0016): purge due cases; delete expired export packages."""
+    import asyncio
+
+    svc = _services()
+    if svc.retention is not None:
+        await asyncio.to_thread(svc.retention.run)
+    if svc.exports is not None:
+        await asyncio.to_thread(svc.exports.expire)
+
+
 LEGAL_CRON = os.environ.get("CASEPAL_LEGAL_INGEST_CRON", "17 3 * * *")
 
 

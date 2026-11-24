@@ -1,5 +1,5 @@
 # Local development stack. Synthetic data only.
-# M8 adds: staff-web. Optional: `docker compose --profile clamav up` for a real malware scanner.
+# Optional: `docker compose --profile clamav up` for a real malware scanner.
 name: casepal
 
 # Azurite's well-known development account (public, documented by Microsoft; not a secret).
@@ -39,6 +39,8 @@ services:
     build: { context: ., dockerfile: services/vault/Dockerfile }
     environment:
       CASEPAL_ENV: local
+      CASEPAL_STAFF_AUTH: dev  # entra when deployed; the vault verifies staff tokens itself
+      CASEPAL_DEV_AUTH_KEY: ${CASEPAL_DEV_AUTH_KEY:?set in .env}
       CASEPAL_VAULT_DATABASE_URL: postgresql+psycopg://casepal_vault:${CASEPAL_VAULT_DB_PASSWORD}@postgres:5432/casepal_vault
       CASEPAL_VAULT_LOCAL_KEK: ${CASEPAL_VAULT_LOCAL_KEK:?set in .env}
       CASEPAL_VAULT_BLIND_MASTER_KEY: ${CASEPAL_VAULT_BLIND_MASTER_KEY:?set in .env}
@@ -105,6 +107,14 @@ services:
   clamav:
     image: clamav/clamav:stable
     profiles: [clamav]
+
+  staff-web:  # staff panel (dev tokens locally; Entra ID when deployed)
+    build:
+      context: .
+      dockerfile: apps/staff-web/Dockerfile
+      args: { CASEPAL_API_URL: "http://api:8000", NEXT_PUBLIC_STAFF_AUTH: dev }
+    ports: ["127.0.0.1:3001:3001"]
+    depends_on: [api]
 
   intake-web:
     build:

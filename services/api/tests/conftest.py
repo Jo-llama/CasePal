@@ -16,15 +16,19 @@ from sqlalchemy.pool import StaticPool
 
 from casepal_api.analysis.deadlines import DeadlineWatch
 from casepal_api.analysis.wiring import ImmediateAnalysis, wire_analysis
+from casepal_api.audit import AppAudit, blob_mirror
 from casepal_api.auth import DevAuthenticator, StaffRole
-from casepal_api.db import Base
+from casepal_api.db import Base, audit_event
 from casepal_api.documents import DocumentService, ImmediateRunner
+from casepal_api.exports import ExportService
 from casepal_api.links import LinkService
 from casepal_api.main import create_app
 from casepal_api.notify import InMemoryNotifier
+from casepal_api.retention import RetentionService
 from casepal_api.services import Services, deadline_hook, wire_intake
 from casepal_api.settings import ApiSettings
 from casepal_api.templates import TemplateRegistry
+from casepal_core.audit import SqlAuditLog
 from casepal_core.pii import Accepted, FailClosed, Finding
 from casepal_core.prompts import PromptRegistry
 from casepal_core.sealed import ReceiptKey
@@ -42,7 +46,13 @@ from casepal_legal.model import (
 )
 from casepal_llm import LLMClient
 from casepal_llm.testing import hashed_embedding
-from casepal_vault.policy import TrustedCallerPolicy
+from casepal_vault.models import audit_event as vault_audit_event
+from casepal_vault.policy import (
+    AuditEvent,
+    InMemoryAuditSink,
+    SqlAuditSink,
+    VerifiedStaffPolicy,
+)
 from casepal_vault.store import VaultStore
 
 
@@ -57,9 +67,28 @@ class Clock:
         self.current += timedelta(**delta)
 
 
+class RecordingSqlSink(InMemoryAuditSink):
+    """Vault audit: the real hash-chained table plus an in-memory copy for assertions."""
+
+    def __init__(self, log: SqlAuditLog) -> None:
+        super().__init__()
+        self._sql = SqlAuditSink(log)
+        self.log = log
+
+    def record(self, event: AuditEvent) -> None:
+        super().record(event)
+        self._sql.record(event)
+
+
 @pytest.fixture
-def access_policy() -> TrustedCallerPolicy:  # overrides the root fixture (interim policy, M8)
-    return TrustedCallerPolicy()
+def audit_sink(vault_engine: Engine) -> RecordingSqlSink:  # overrides the root fixture
+    return RecordingSqlSink(SqlAuditLog(sessionmaker(vault_engine), vault_audit_event))
+
+
+@pytest.fixture
+def access_policy(dev_auth: DevAuthenticator) -> VerifiedStaffPolicy:
+    """The vault verifies staff tokens itself, as in production (ADR-0022)."""
+    return VerifiedStaffPolicy(dev_auth.verifier)
 
 
 @pytest.fixture
@@ -195,6 +224,7 @@ def services(
     sessions: sessionmaker[Session] = sessionmaker(app_engine, expire_on_commit=False)
     templates = TemplateRegistry()
     watch = DeadlineWatch(sessions, clock)
+    app_audit = AppAudit(SqlAuditLog(sessions, audit_event, mirror=blob_mirror(blobs)))
     gate, agent = wire_intake(
         api_settings,
         sessions,
@@ -231,6 +261,19 @@ def services(
         analysis=analysis,
         analysis_jobs=ImmediateAnalysis(analysis),
         deadlines=watch,
+        audit=app_audit,
+        retention=RetentionService(
+            sessions,
+            vault_store,
+            blobs,
+            app_audit,
+            retention_days=api_settings.retention_days,
+            stale_days=api_settings.stale_case_days,
+            clock=clock,
+        ),
+        exports=ExportService(
+            sessions, vault_store, blobs, ttl_days=api_settings.export_ttl_days, clock=clock
+        ),
     )
 
 

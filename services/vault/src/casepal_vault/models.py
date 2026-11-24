@@ -16,6 +16,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from casepal_core.audit import define_audit_table
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -81,3 +83,17 @@ class RawDraft(Base):
     case_id: Mapped[str] = mapped_column(String(64), index=True)
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class CaseOwner(Base):
+    """The handling lawyer a case is bound to (Entra oid). Reveals for staff require a verified
+    token of exactly this lawyer (ADR-0022). Handover = re-binding by the current owner (later)."""
+
+    __tablename__ = "case_owner"
+
+    case_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    lawyer_oid: Mapped[str] = mapped_column(String(128))
+    bound_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+audit_event = define_audit_table(Base.metadata)

@@ -33,7 +33,7 @@ Status: accepted (2026-11-24)
 - **Embeddings go through the LLM wrapper** as `PublicLegalText` (scope `public`), so the leak
   interceptor sees them too. One dimension (`CASEPAL_EMBEDDING_DIM`, default 1536) serves the
   model and the index; the pgvector column is fixed at migration time.
-- **Sealed retrieval**: the rest of casepal queries only through `Retriever.search`, which
+- **Sealed retrieval**: the rest of CasePal queries only through `Retriever.search`, which
   accepts `VerifiedPseudonymisedText` or `PublicLegalText` with a valid receipt. Pseudonym tokens
   are removed from the keyword query. An architecture test forbids importing the index backends
   outside `casepal_legal`. Reason: in production the search service (Azure AI Search) receives

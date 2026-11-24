@@ -1,4 +1,4 @@
-"""Retriever: the only way the rest of casepal queries the legal index.
+"""Retriever: the only way the rest of CasePal queries the legal index.
 
 * ``search`` takes a sealed query only: ``VerifiedPseudonymisedText`` (case content after the
   second scan) or ``PublicLegalText``. The query vector comes from the LLM wrapper, so the

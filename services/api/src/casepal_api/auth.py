@@ -1,28 +1,41 @@
-"""Staff authentication. Entra ID (OIDC) in M8; local/CI use signed dev tokens with the same
-claims (oid, roles), so authorisation code is identical in both."""
+"""Staff and integration authentication (brief §5, ADR-0022).
+
+Deployed: Microsoft Entra ID access tokens (``EntraTokenVerifier``). Local/CI: HS256 dev tokens
+with the same claims (``oid``, ``roles``, ``scp``/``idtyp``), so authorisation code is identical.
+The verified bearer is kept on the principal (never logged) and forwarded to the vault, which
+verifies it again before revealing real values.
+"""
 
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass
-from enum import StrEnum
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Protocol
 
-import jwt
+from casepal_core.staff_tokens import (
+    DevTokenVerifier,
+    StaffRole,
+    TokenInvalid,
+    TokenVerifier,
+)
 
-
-class StaffRole(StrEnum):
-    """Entra app roles (brief §5)."""
-
-    HANDLING_LAWYER = "HandlingLawyer"
-    ASSISTANT = "Assistant"
-    ADMIN = "Admin"
+__all__ = [
+    "AuthError",
+    "DenyAllAuthenticator",
+    "DevAuthenticator",
+    "StaffAuthenticator",
+    "StaffPrincipal",
+    "StaffRole",
+    "TokenAuthenticator",
+]
 
 
 @dataclass(frozen=True, slots=True)
 class StaffPrincipal:
     oid: str
     roles: frozenset[StaffRole]
+    app_only: bool = False
+    token: str = field(default="", repr=False, compare=False)
 
 
 class AuthError(Exception):
@@ -40,49 +53,35 @@ class DenyAllAuthenticator:
         raise AuthError("not_configured")
 
 
-_DEV_AUDIENCE = "casepal-dev"
-_DEV_ISSUER = "casepal-dev-issuer"
+class TokenAuthenticator:
+    def __init__(self, verifier: TokenVerifier) -> None:
+        self._verifier = verifier
+
+    def authenticate(self, bearer: str) -> StaffPrincipal:
+        try:
+            verified = self._verifier.verify(bearer)
+        except TokenInvalid:
+            raise AuthError("invalid_token") from None
+        return StaffPrincipal(
+            oid=verified.oid, roles=verified.roles, app_only=verified.app_only, token=bearer
+        )
 
 
-class DevAuthenticator:
+class DevAuthenticator(TokenAuthenticator):
     """HS256 tokens for local development and tests only (refused when deployed)."""
 
     def __init__(self, key: bytes) -> None:
-        if len(key) < 32:
-            raise ValueError("dev auth key must be at least 32 bytes")
-        self._key = key
+        self._dev = DevTokenVerifier(key)
+        super().__init__(self._dev)
 
     def __repr__(self) -> str:
         return "DevAuthenticator(***)"
 
-    def issue(self, oid: str, roles: list[StaffRole], ttl_seconds: int = 3600) -> str:
-        now = int(time.time())
-        claims = {
-            "oid": oid,
-            "roles": [r.value for r in roles],
-            "aud": _DEV_AUDIENCE,
-            "iss": _DEV_ISSUER,
-            "iat": now,
-            "exp": now + ttl_seconds,
-        }
-        return jwt.encode(claims, self._key, algorithm="HS256")
+    @property
+    def verifier(self) -> DevTokenVerifier:
+        return self._dev
 
-    def authenticate(self, bearer: str) -> StaffPrincipal:
-        try:
-            claims = jwt.decode(
-                bearer,
-                self._key,
-                algorithms=["HS256"],
-                audience=_DEV_AUDIENCE,
-                issuer=_DEV_ISSUER,
-                options={"require": ["exp", "oid", "aud", "iss"]},
-            )
-        except jwt.PyJWTError:
-            raise AuthError("invalid_token") from None
-        roles: set[StaffRole] = set()
-        for value in claims.get("roles", []):
-            try:
-                roles.add(StaffRole(value))
-            except ValueError:
-                continue  # unknown roles are ignored, never mapped
-        return StaffPrincipal(oid=str(claims["oid"]), roles=frozenset(roles))
+    def issue(
+        self, oid: str, roles: Sequence[StaffRole], ttl_seconds: int = 3600, *, app: bool = False
+    ) -> str:
+        return self._dev.issue(oid, roles, ttl_seconds, app=app)

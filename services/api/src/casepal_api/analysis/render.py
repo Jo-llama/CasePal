@@ -168,7 +168,7 @@ def to_pdf(report: Mapping[str, Any], view: str) -> bytes:
 
     pdf = FPDF(format="A4")
     pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.set_creator("casepal")
+    pdf.set_creator("CasePal")
     font_dir = next((d for d in FONT_DIRS if (d / "DejaVuSans.ttf").is_file()), None)
     unicode_font = font_dir is not None
     if font_dir is not None:
@@ -210,7 +210,7 @@ def to_docx(report: Mapping[str, Any], view: str) -> bytes:
     from docx.shared import Pt
 
     doc = Document()
-    doc.core_properties.author = "casepal"
+    doc.core_properties.author = "CasePal"
     doc.core_properties.title = f"Analysebericht {report['meta']['case_reference']}"
     for kind, text in blocks(report, view):
         if kind == "title":

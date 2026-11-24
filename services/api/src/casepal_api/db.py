@@ -20,6 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
+from casepal_core.audit import define_audit_table
 from casepal_core.pii import Finding
 
 
@@ -275,6 +276,28 @@ class CaseAlert(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class CaseExport(Base):
+    """A package released by the handling lawyer for the firm's DMS (ADR-0022). The package
+    (real values) is encrypted in blob storage; its key is wrapped by the vault."""
+
+    __tablename__ = "case_export"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
+    report_id: Mapped[str] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(
+        String(16), default="ready"
+    )  # ready|fetched|acknowledged|expired
+    created_by: Mapped[str] = mapped_column(String(128))  # lawyer oid
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    wrapped_key: Mapped[bytes] = mapped_column(LargeBinary)
+
+
 class ReviewItem(Base):
     __tablename__ = "review_item"
 
@@ -334,3 +357,6 @@ class SqlReviewQueue:
                     .order_by(ReviewItem.created_at)
                 )
             )
+
+
+audit_event = define_audit_table(Base.metadata)

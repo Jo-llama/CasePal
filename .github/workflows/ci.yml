@@ -102,7 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [api, vault, pseudonymizer, worker, intake-web]
+        service: [api, vault, pseudonymizer, worker, intake-web, staff-web]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image

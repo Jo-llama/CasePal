@@ -20,23 +20,28 @@ from casepal_api.analysis.wiring import (
     InProcessAnalysis,
     wire_analysis,
 )
-from casepal_api.auth import DenyAllAuthenticator, DevAuthenticator, StaffAuthenticator
-from casepal_api.db import Base, SqlReviewQueue
+from casepal_api.audit import AppAudit, blob_mirror
+from casepal_api.auth import DenyAllAuthenticator, StaffAuthenticator, TokenAuthenticator
+from casepal_api.db import Base, SqlReviewQueue, audit_event
 from casepal_api.documents import (
     DocumentService,
     ImmediateRunner,
     InProcessRunner,
     JobRunner,
 )
+from casepal_api.exports import ExportService
 from casepal_api.gate import IntakeGate, PseudonymiserHttpClient, PseudonymiserPort
 from casepal_api.links import LinkService
 from casepal_api.notify import Notifier, OutboxDevNotifier, SmtpDevNotifier
+from casepal_api.retention import RetentionService
 from casepal_api.settings import ApiSettings
 from casepal_api.templates import TemplateRegistry
+from casepal_core.audit import SqlAuditLog
 from casepal_core.pii import EntityType, RoleLabel
 from casepal_core.prompts import PromptRegistry
 from casepal_core.sealed import ReceiptKey
 from casepal_core.settings import LLMProvider
+from casepal_core.staff_tokens import build_verifier
 from casepal_docs.blobstore import AzureBlobStore, BlobStore, InMemoryBlobStore
 from casepal_docs.extract import TesseractOcr
 from casepal_docs.processor import DocumentProcessor
@@ -90,6 +95,22 @@ class ApiVault(Protocol):
 
     def match(self, case_id: str, text: str) -> Sequence[object]: ...
 
+    def bind_owner(self, case_id: str, principal: Principal) -> str: ...
+
+    def wrap_export_key(self, case_id: str, export_id: str, key: bytes) -> bytes: ...
+
+    def unwrap_export_key(
+        self, case_id: str, export_id: str, wrapped: bytes, principal: Principal
+    ) -> bytes: ...
+
+    def shred_case(self, case_id: str, *, actor: str) -> None: ...
+
+    def audit_events(
+        self, case_id: str | None = None, after_seq: int = 0, limit: int = 200
+    ) -> list[dict[str, object]]: ...
+
+    def audit_verify(self) -> dict[str, object]: ...
+
 
 @dataclass
 class Services:
@@ -109,6 +130,9 @@ class Services:
     analysis: AnalysisEngine | None = None
     analysis_jobs: AnalysisRunner | None = None
     deadlines: DeadlineWatch | None = None
+    audit: AppAudit | None = None
+    retention: RetentionService | None = None
+    exports: ExportService | None = None
 
 
 def wire_intake(
@@ -158,9 +182,16 @@ def build_services(settings: ApiSettings) -> Services:
         if settings.notifier == "outbox"
         else SmtpDevNotifier(settings.smtp_host, settings.smtp_port, settings.notify_from)
     )
-    key = settings.dev_auth_key.get_secret_value()
+    verifier = build_verifier(
+        settings.staff_auth,
+        dev_key_hex=settings.dev_auth_key.get_secret_value(),
+        tenant_id=settings.entra_tenant_id,
+        audiences=[a for a in settings.entra_api_audience.split(",") if a],
+        require_mfa=settings.entra_require_mfa,
+        deployed=settings.env.is_deployed,
+    )
     authenticator: StaffAuthenticator = (
-        DevAuthenticator(bytes.fromhex(key)) if key else DenyAllAuthenticator()
+        TokenAuthenticator(verifier) if verifier else DenyAllAuthenticator()
     )
     templates = TemplateRegistry()
     prompts = PromptRegistry(settings.prompts_dir)
@@ -195,6 +226,7 @@ def build_services(settings: ApiSettings) -> Services:
         ),
     )
     blobs = _blob_store(settings)
+    app_audit = AppAudit(SqlAuditLog(sessions, audit_event, mirror=blob_mirror(blobs)))
     documents = DocumentService(sessions, blobs, vault, build_processor(settings, pseudonymiser))
     return Services(
         settings=settings,
@@ -213,6 +245,16 @@ def build_services(settings: ApiSettings) -> Services:
         analysis=analysis,
         analysis_jobs=build_analysis_jobs(settings, analysis),
         deadlines=watch,
+        audit=app_audit,
+        retention=RetentionService(
+            sessions,
+            vault,
+            blobs,
+            app_audit,
+            retention_days=settings.retention_days,
+            stale_days=settings.stale_case_days,
+        ),
+        exports=ExportService(sessions, vault, blobs, ttl_days=settings.export_ttl_days),
     )
 
 
