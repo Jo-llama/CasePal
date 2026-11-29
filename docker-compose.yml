@@ -1,0 +1,129 @@
+# Local development stack. Synthetic data only.
+# Optional: `docker compose --profile clamav up` for a real malware scanner.
+name: casepal
+
+# Azurite's well-known development account (public, documented by Microsoft; not a secret).
+x-azurite: &azurite-conn "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+
+x-local-secrets: &local-secrets
+  CASEPAL_ENV: local
+  CASEPAL_RECEIPT_KEY: ${CASEPAL_RECEIPT_KEY:?generate with python -c "import secrets; print(secrets.token_hex(32))"}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      CASEPAL_APP_DB_PASSWORD: ${CASEPAL_APP_DB_PASSWORD:?set in .env}
+      CASEPAL_VAULT_DB_PASSWORD: ${CASEPAL_VAULT_DB_PASSWORD:?set in .env}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--loose"]
+    ports: ["127.0.0.1:10000:10000"]
+    volumes: [azurite:/data]
+
+  mailpit:  # receives OTP e-mails locally; UI on http://localhost:8025
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+
+  vault:  # internal only — no published port
+    build: { context: ., dockerfile: services/vault/Dockerfile }
+    environment:
+      CASEPAL_ENV: local
+      CASEPAL_STAFF_AUTH: dev  # entra when deployed; the vault verifies staff tokens itself
+      CASEPAL_DEV_AUTH_KEY: ${CASEPAL_DEV_AUTH_KEY:?set in .env}
+      CASEPAL_VAULT_DATABASE_URL: postgresql+psycopg://casepal_vault:${CASEPAL_VAULT_DB_PASSWORD}@postgres:5432/casepal_vault
+      CASEPAL_VAULT_LOCAL_KEK: ${CASEPAL_VAULT_LOCAL_KEK:?set in .env}
+      CASEPAL_VAULT_BLIND_MASTER_KEY: ${CASEPAL_VAULT_BLIND_MASTER_KEY:?set in .env}
+      CASEPAL_VAULT_TOKEN_PSEUDONYMIZER: ${CASEPAL_VAULT_TOKEN_PSEUDONYMIZER:?set in .env}
+      CASEPAL_VAULT_TOKEN_API: ${CASEPAL_VAULT_TOKEN_API:?set in .env}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  pseudonymizer:  # internal only
+    build: { context: ., dockerfile: services/pseudonymizer/Dockerfile }
+    environment:
+      <<: *local-secrets
+      CASEPAL_PSEUDO_AZURE_MODE: ${CASEPAL_PSEUDO_AZURE_MODE:-replay}
+      CASEPAL_PSEUDO_AZURE_ENDPOINT: ${CASEPAL_PSEUDO_AZURE_ENDPOINT:-}
+      CASEPAL_PSEUDO_VAULT_URL: http://vault:8000
+      CASEPAL_PSEUDO_VAULT_TOKEN: ${CASEPAL_VAULT_TOKEN_PSEUDONYMIZER}
+      CASEPAL_PSEUDO_TOKEN_API: ${CASEPAL_PSEUDO_TOKEN_API:?set in .env}
+    depends_on: [vault]
+
+  api:
+    build: { context: ., dockerfile: services/api/Dockerfile }
+    environment: &api-env
+      <<: *local-secrets
+      CASEPAL_LLM_PROVIDER: ${CASEPAL_LLM_PROVIDER:-mock}
+      CASEPAL_AZURE_OPENAI_ENDPOINT: ${CASEPAL_AZURE_OPENAI_ENDPOINT:-}
+      CASEPAL_AZURE_OPENAI_API_VERSION: ${CASEPAL_AZURE_OPENAI_API_VERSION:-2024-10-21}
+      CASEPAL_AZURE_OPENAI_CHAT_DEPLOYMENT: ${CASEPAL_AZURE_OPENAI_CHAT_DEPLOYMENT:-}
+      CASEPAL_AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${CASEPAL_AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
+      CASEPAL_AZURE_OPENAI_API_KEY: ${CASEPAL_AZURE_OPENAI_API_KEY:-}
+      CASEPAL_APP_DATABASE_URL: postgresql+psycopg://casepal_app:${CASEPAL_APP_DB_PASSWORD}@postgres:5432/casepal_app
+      CASEPAL_PSEUDONYMIZER_URL: http://pseudonymizer:8000
+      CASEPAL_PSEUDONYMIZER_TOKEN: ${CASEPAL_PSEUDO_TOKEN_API}
+      CASEPAL_VAULT_URL: http://vault:8000
+      CASEPAL_VAULT_TOKEN: ${CASEPAL_VAULT_TOKEN_API}
+      CASEPAL_DEV_AUTH_KEY: ${CASEPAL_DEV_AUTH_KEY:?set in .env}
+      CASEPAL_OTP_KEY: ${CASEPAL_OTP_KEY:-}
+      CASEPAL_INTAKE_BASE_URL: http://localhost:3000
+      CASEPAL_COOKIE_SECURE: "false"  # local http only; refused when deployed
+      CASEPAL_SMTP_HOST: mailpit
+      CASEPAL_BLOB_CONNECTION_STRING: *azurite-conn
+      CASEPAL_JOBS: procrastinate
+      CASEPAL_SCANNER: ${CASEPAL_SCANNER:-stub}  # clamav with --profile clamav
+      CASEPAL_CLAMAV_HOST: clamav
+      CASEPAL_LEGAL_INDEX: pgvector       # azure when deployed (ADR-0009)
+      CASEPAL_EMBEDDING_DIM: 1536
+      CASEPAL_LEGAL_CACHE_DIR: /home/casepal/legal-cache
+      CASEPAL_OLDP_API_TOKEN: 
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      pseudonymizer: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      retries: 5
+
+  worker:  # documents (Tesseract OCR) + nightly legal ingestion (procrastinate on Postgres)
+    build: { context: ., dockerfile: services/worker/Dockerfile }
+    environment: *api-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      api: { condition: service_healthy }
+
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [clamav]
+
+  staff-web:  # staff panel (dev tokens locally; Entra ID when deployed)
+    build:
+      context: .
+      dockerfile: apps/staff-web/Dockerfile
+      args: { CASEPAL_API_URL: "http://api:8000", NEXT_PUBLIC_STAFF_AUTH: dev }
+    ports: ["127.0.0.1:3001:3001"]
+    depends_on: [api]
+
+  intake-web:
+    build:
+      context: .
+      dockerfile: apps/intake-web/Dockerfile
+      args: { CASEPAL_API_URL: "http://api:8000" }
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  azurite:

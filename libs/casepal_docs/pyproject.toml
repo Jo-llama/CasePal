@@ -1,0 +1,21 @@
+[project]
+name = "casepal-docs"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+description = "Document pipeline building blocks: storage, malware scan, text/OCR extraction, redaction."
+dependencies = [
+    "casepal-core",
+    "cryptography>=44",
+    "pypdfium2>=4.30",
+    "pillow>=11",
+    "pytesseract>=0.3.13",
+    "azure-storage-blob>=12.24",
+    "azure-identity>=1.19",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/casepal_docs"]

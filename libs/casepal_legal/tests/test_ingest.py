@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+from fakes import KSCHG_XML, NEURIS, FakeSources, neuris_decision, neuris_member, neuris_page
+
+from casepal_legal.adapters.eurlex import EurLexStubAdapter
+from casepal_legal.adapters.gii import GiiAdapter
+from casepal_legal.adapters.neuris import NeurisAdapter
+from casepal_legal.config import GiiConfig, NeurisConfig
+from casepal_legal.http import PoliteClient
+from casepal_legal.index.memory import MemoryIndex
+from casepal_legal.ingest import Ingestor, LegalEmbedder, MemoryStateStore, SourceState
+from casepal_llm.interceptor import RecordingBackend
+from casepal_llm.testing import WireEmbeddingRequest
+from conftest import NoSleep
+
+
+async def test_second_run_changes_nothing(
+    client: PoliteClient,
+    gii_config: GiiConfig,
+    ingestor: Ingestor,
+    index: MemoryIndex,
+    embedder: LegalEmbedder,
+) -> None:
+    adapter = GiiAdapter(client, gii_config)
+    first = await ingestor.run(adapter)
+    assert first.status == "ok"
+    assert first.documents == 1
+    assert first.chunks_written == 5 == first.chunks_embedded
+    calls = embedder.calls
+    second = await ingestor.run(adapter)
+    assert second.unchanged_documents == 1
+    assert second.chunks_written == second.chunks_embedded == second.chunks_deleted == 0
+    assert embedder.calls == calls  # nothing re-embedded
+    assert await index.counts() == {"gii": 5}
+
+
+async def test_changed_and_removed_paragraphs(
+    fake: FakeSources, client: PoliteClient, gii_config: GiiConfig, ingestor: Ingestor,
+    index: MemoryIndex,
+) -> None:  # fmt: skip
+    adapter = GiiAdapter(client, gii_config)
+    await ingestor.run(adapter)
+    changed = KSCHG_XML.replace("innerhalb von drei Wochen", "innerhalb von vier Wochen")
+    start = changed.index('<norm doknr="BJNR004990951BJNE002306308">')
+    end = changed.index("</norm>", start) + len("</norm>")
+    fake.gii_xml["kschg"] = changed[:start] + changed[end:]  # § 23 repealed from the source
+    stats = await ingestor.run(adapter)
+    assert stats.chunks_written == 1  # only § 4 changed
+    assert stats.chunks_deleted == 2  # § 23 Abs. 1 and Abs. 2
+    assert next(c.text for c in await index.norm("kschg", "4")).count("vier Wochen") == 1
+    assert await index.norm("kschg", "23") == []
+
+
+async def test_embeddings_are_public_scope_only(
+    client: PoliteClient, gii_config: GiiConfig, recording: RecordingBackend, ingestor: Ingestor
+) -> None:
+    scopes: list[str] = []
+    original = recording.inner.embed
+
+    async def spy(request: WireEmbeddingRequest) -> Sequence[Sequence[float]]:
+        scopes.append(request.scope)
+        return await original(request)
+
+    recording.inner.embed = spy  # type: ignore[method-assign]
+    await ingestor.run(GiiAdapter(client, gii_config))
+    assert scopes
+    assert set(scopes) == {"public"}
+    assert all(r.purpose == "embedding" for r in recording.records)
+
+
+async def test_watermark_only_after_complete_runs(
+    fake: FakeSources, client: PoliteClient, ingestor: Ingestor, state: MemoryStateStore
+) -> None:
+    fake.neuris_docs["KARE900000001"] = neuris_decision()
+    fake.neuris_search = lambda r: neuris_page([neuris_member("KARE900000001")], 1, 0, 50)
+    adapter = NeurisAdapter(client, NeurisConfig(base_url=NEURIS, queries=({"court": "BAG"},)))
+    partial = await ingestor.run(adapter, limit=1)
+    assert partial.status == "partial"
+    assert (await state.get("neuris")).watermark is None  # type: ignore[union-attr]
+    full = await ingestor.run(adapter)
+    assert full.status == "ok"
+    assert (await state.get("neuris")).watermark == "2024-05-15"  # type: ignore[union-attr]
+
+
+async def test_unavailable_source_keeps_the_watermark(
+    fake: FakeSources, sleeps: NoSleep, ingestor: Ingestor, state: MemoryStateStore
+) -> None:
+    await state.save(SourceState("neuris", "2024-01-01", "ok", datetime.now(UTC)))
+    fake.fail_with = 503
+    client = PoliteClient(
+        "neuris", per_minute=60_000, transport=fake.transport(), sleep=sleeps, max_attempts=2
+    )
+    adapter = NeurisAdapter(client, NeurisConfig(base_url=NEURIS, queries=({"court": "BAG"},)))
+    stats = await ingestor.run(adapter)
+    await client.aclose()
+    assert stats.status == "source_unavailable"
+    saved = await state.get("neuris")
+    assert saved is not None
+    assert saved.watermark == "2024-01-01"
+    assert saved.last_status == "source_unavailable"
+
+
+async def test_stub_source_is_reported_not_available(
+    ingestor: Ingestor, state: MemoryStateStore
+) -> None:
+    stats = await ingestor.run(EurLexStubAdapter())
+    assert stats.status == "not_available"
+    assert stats.documents == 0
+    assert (await state.get("eurlex")).last_status == "not_available"  # type: ignore[union-attr]

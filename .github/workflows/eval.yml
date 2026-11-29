@@ -1,0 +1,70 @@
+name: eval
+
+# Brief §4: the eval set (eval/kuendigung/cases.yaml) runs whenever prompts, the issue catalogue,
+# the analysis code, the legal library or the model wrapper change.
+# * pipeline layer: always (mock model) — issue selection, sources, deadlines are hard gates.
+# * model layer: with a real Azure OpenAI deployment (repository variables), gated by thresholds
+#   for citation accuracy and cited-norm recall. Synthetic cases only.
+
+on:
+  pull_request:
+    paths:
+      - "prompts/**"
+      - "config/legal/**"
+      - "config/templates/**"
+      - "eval/**"
+      - "services/api/src/casepal_api/analysis/**"
+      - "libs/casepal_legal/**"
+      - "libs/casepal_llm/**"
+      - "tests/eval/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write  # OIDC federation to Azure for the model layer — no secrets stored
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - run: uv run pytest -m eval tests/eval -v -s -p no:logging
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-pipeline
+          path: .data/eval-report.json
+
+  model:
+    runs-on: ubuntu-latest
+    if: vars.AZURE_OPENAI_ENDPOINT != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - name: Eval with the real model (synthetic cases only)
+        env:
+          CASEPAL_EVAL_MODEL: "1"
+          CASEPAL_LLM_PROVIDER: azure
+          CASEPAL_AZURE_OPENAI_ENDPOINT: ${{ vars.AZURE_OPENAI_ENDPOINT }}
+          CASEPAL_AZURE_OPENAI_CHAT_DEPLOYMENT: ${{ vars.AZURE_OPENAI_CHAT_DEPLOYMENT }}
+          CASEPAL_AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${{ vars.AZURE_OPENAI_EMBEDDING_DEPLOYMENT }}
+        run: uv run pytest -m eval tests/eval -v -s -p no:logging
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-model
+          path: .data/eval-report.json

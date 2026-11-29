@@ -1,0 +1,95 @@
+[project]
+name = "casepal-workspace"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+description = "casepal workspace root (not a distributable package)"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["libs/*", "services/*"]
+exclude = ["services/worker"]  # image only: runs casepal-api with procrastinate
+
+[tool.uv.sources]
+casepal-core = { workspace = true }
+casepal-llm = { workspace = true }
+casepal-api = { workspace = true }
+casepal-vault = { workspace = true }
+casepal-pseudonymizer = { workspace = true }
+casepal-docs = { workspace = true }
+casepal-legal = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "casepal-core",
+    "casepal-llm",
+    "casepal-api",
+    "casepal-vault",
+    "casepal-pseudonymizer",
+    "casepal-docs",
+    "casepal-legal",
+    "fpdf2>=2.8",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PT"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # German text contains umlauts and typographic quotes
+
+[tool.ruff.lint.isort]
+known-first-party = ["casepal_core", "casepal_llm", "casepal_api", "casepal_vault", "casepal_pseudo", "casepal_docs", "casepal_legal"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S105", "S106"]
+"libs/casepal_legal/tests/fakes.py" = ["E501"]  # GII XML is one line per norm, like the source
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = [
+    "libs/casepal_core/src",
+    "libs/casepal_llm/src",
+    "services/api/src",
+    "services/vault/src",
+    "services/pseudonymizer/src",
+    "libs/casepal_docs/src",
+    "libs/casepal_legal/src",
+]
+explicit_package_bases = true
+files = [
+    "libs/casepal_core/src",
+    "libs/casepal_llm/src",
+    "services/api/src",
+    "services/vault/src",
+    "services/pseudonymizer/src",
+    "libs/casepal_docs/src",
+    "libs/casepal_legal/src",
+]
+
+[[tool.mypy.overrides]]
+module = ["presidio_analyzer.*", "spacy.*", "azure.ai.textanalytics.*", "yaml", "pytesseract", "pypdfium2", "pypdfium2.*", "fpdf", "procrastinate", "procrastinate.*", "defusedxml", "defusedxml.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["libs", "services", "tests"]
+addopts = "--import-mode=importlib -ra"
+markers = [
+    "leak: leak test suite (planted personal data must never reach the model)",
+    "azure: needs real Azure endpoints (nightly only)",
+    "slow: loads the German spaCy model",
+    "pg: needs Postgres with pgvector (CASEPAL_TEST_PG_URL)",
+    "live: calls public legal source APIs (nightly only)",
+    "eval: analysis eval set (pipeline layer always; model layer with CASEPAL_EVAL_MODEL=1)",
+]

@@ -1,0 +1,142 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true  # includes the pinned de_core_news_lg wheel
+      - run: uv python install 3.12
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-deu
+      - run: uv sync --all-packages --frozen
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Type check
+        run: uv run mypy
+      - name: Unit, architecture and detector tests
+        run: uv run pytest -m "not leak and not azure and not live"
+
+  leak-suite:
+    # Required check. Planted synthetic personal data must never reach the model or the logs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-deu
+      - run: uv sync --all-packages --frozen
+      - run: uv run pytest -m leak -v -s
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: leak-report
+          path: .data/leak-report.json  # synthetic corpus only
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      # separate databases, as in every environment (ADR-0004); each has its own alembic_version
+      CASEPAL_VAULT_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/casepal_vault
+      CASEPAL_APP_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/casepal_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - name: Databases
+        env:
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U postgres -c "CREATE DATABASE casepal_app" -c "CREATE DATABASE casepal_vault"
+          psql -h localhost -U postgres -d casepal_app -c "CREATE EXTENSION IF NOT EXISTS vector"
+      - name: Vault migrations up/down/up
+        working-directory: services/vault
+        run: |
+          uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
+      - name: App migrations up/down/up
+        working-directory: services/api
+        run: |
+          uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
+      - name: SearchIndex contract on Postgres + pgvector (ADR-0009)
+        env:
+          CASEPAL_TEST_PG_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/postgres
+        run: uv run pytest -m pg libs/casepal_legal services/api/tests/test_locks.py -v
+
+  infra:
+    # Bicep templates and parameter files compile and pass the linter (no Azure access needed).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: az bicep install
+      - name: Build and lint
+        run: |
+          for f in infra/bicep/main.bicep infra/bicep/secrets.bicep; do
+            az bicep build --file "$f" --stdout > /dev/null
+            az bicep lint --file "$f"
+          done
+          for p in infra/bicep/env/*.bicepparam; do az bicep build-params --file "$p" --stdout > /dev/null; done
+      - name: Entra scripts parse
+        run: for f in infra/entra/*.sh; do bash -n "$f"; done
+
+  docker:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, vault, pseudonymizer, worker, intake-web, staff-web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.service }} image
+        run: |
+          dir=services/${{ matrix.service }}; [ -d "$dir" ] || dir=apps/${{ matrix.service }}
+          docker build -f "$dir/Dockerfile" -t casepal-${{ matrix.service }}:ci .
+      - name: Smoke test api
+        if: matrix.service == 'api'
+        run: |
+          docker run -d --name api -p 8000:8000 \
+            -e CASEPAL_APP_DATABASE_URL=sqlite+pysqlite:////tmp/smoke.db casepal-api:ci
+          for i in $(seq 1 60); do curl -fsS http://localhost:8000/healthz && exit 0; sleep 1; done
+          docker logs api; exit 1

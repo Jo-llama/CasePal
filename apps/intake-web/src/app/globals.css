@@ -1,0 +1,225 @@
+:root {
+  --fg: #1d2330;
+  --muted: #5b6475;
+  --bg: #f7f7f5;
+  --card: #ffffff;
+  --accent: #1f4f8f;
+  --error: #a4262c;
+  --border: #d6d8dd;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.site-header {
+  padding: 1rem 1.5rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+
+.container {
+  max-width: 40rem;
+  margin: 2rem auto;
+  padding: 1.5rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin-top: 0;
+}
+
+label {
+  display: block;
+  margin: 1rem 0 0.25rem;
+  font-weight: 600;
+}
+
+input,
+textarea {
+  width: 100%;
+  padding: 0.6rem;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+input#code {
+  max-width: 10rem;
+  letter-spacing: 0.3em;
+  font-size: 1.25rem;
+}
+
+button {
+  margin-top: 1rem;
+  padding: 0.6rem 1.2rem;
+  font: inherit;
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+button.secondary {
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--accent);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #8ab4f8;
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.error {
+  color: var(--error);
+}
+
+.note,
+.subtitle,
+.status {
+  color: var(--muted);
+}
+
+a.button {
+  display: inline-block;
+  margin-top: 1rem;
+  padding: 0.6rem 1.2rem;
+  color: #fff;
+  background: var(--accent);
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+a.button.secondary,
+button.link {
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--accent);
+}
+
+button.link {
+  margin-top: 0.25rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.9rem;
+}
+
+.chat {
+  list-style: none;
+  padding: 0;
+  margin: 1.5rem 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.bubble {
+  max-width: 85%;
+  padding: 0.6rem 0.9rem;
+  border-radius: 10px;
+  white-space: pre-wrap;
+}
+
+.bubble.client {
+  align-self: flex-end;
+  background: #e5eefb;
+}
+
+.bubble.agent {
+  align-self: flex-start;
+  background: #f1f1ee;
+}
+
+.bubble .who {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.notice {
+  padding: 0.6rem 0.9rem;
+  background: #fff7e0;
+  border: 1px solid #e8d28a;
+  border-radius: 6px;
+}
+
+.badge {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.summary-item {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.summary dt {
+  font-weight: 600;
+}
+
+.summary dd {
+  margin: 0.25rem 0 0;
+}
+
+.checkbox {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-weight: normal;
+}
+
+.checkbox input {
+  width: auto;
+  margin-top: 0.3rem;
+}
+
+label.button.file {
+  display: inline-block;
+  margin: 0.4rem 0 0.8rem;
+  padding: 0.35rem 0.9rem;
+  font-weight: normal;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+label.button.file.disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.documents ul {
+  padding-left: 1.2rem;
+}
+
+.uploads {
+  margin: 0.2rem 0;
+}

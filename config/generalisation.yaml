@@ -1,0 +1,18 @@
+# ADR-0006. Quasi-identifiers are coarsened before detection; legally relevant facts stay.
+headcount:
+  # Numbers up to this value stay exact (they are rarely identifying and matter exactly,
+  # e.g. § 23 KSchG). Larger numbers are bucketed.
+  exact_up_to: 20
+  # Bucket boundaries keep the legal thresholds intact:
+  # § 17 KSchG (21-59 / 60-499 / 500+), § 106 BetrVG (>100), § 38 BetrVG (200+), § 111 BetrVG (>20).
+  buckets:
+    - [21, 59]
+    - [60, 100]
+    - [101, 199]
+    - [200, 499]
+    - [500, 999]
+    - [1000, null]
+  nouns: [Mitarbeiter, Mitarbeiterinnen, Mitarbeitende, Mitarbeitenden, Beschäftigte, Beschäftigten,
+          Angestellte, Angestellten, Arbeitnehmer, Arbeitnehmerinnen, Kollegen, Kolleginnen, Leute, Personen]
+date_of_birth:
+  enabled: true   # "geboren am 12.03.1979" -> "47 Jahre alt (Geburtsdatum verallgemeinert)"

@@ -1,0 +1,57 @@
+{
+  "source": "HAND-AUTHORED placeholder (2026-11-24), not real Azure output. Replace with the first nightly run: python -m casepal_pseudo.azure_drift --endpoint ... --update",
+  "documents": [
+    {"id": "m01", "entities": [
+      {"category": "Person", "text": "Jolanthe Brückner-Hasselbach"},
+      {"category": "Organization", "text": "Quellwind Logistik Nord GmbH"},
+      {"category": "Person", "text": "Ommerborn"},
+      {"category": "DateTime", "text": "3. November 2026"},
+      {"category": "InternationalBankingAccountNumber", "text": "DE89 3704 0044 0532 0130 00"},
+      {"category": "PhoneNumber", "text": "0151 98765432"}
+    ]},
+    {"id": "m02", "entities": [
+      {"category": "Person", "text": "Vandersee"},
+      {"category": "Email", "text": "rieke.vandersee@quellwind-logistik.example"},
+      {"category": "DateTime", "text": "5.11.2026"}
+    ]},
+    {"id": "m03", "entities": [
+      {"category": "Quantity", "text": "250"},
+      {"category": "DateTime", "text": "2019"}
+    ]},
+    {"id": "m04", "entities": [
+      {"category": "DETaxIdentificationNumber", "text": "86 095 742 719"}
+    ]},
+    {"id": "m05", "entities": [
+      {"category": "Address", "text": "Fliederweg 17a, 21079 Hamburg"}
+    ]},
+    {"id": "m06", "entities": [
+      {"category": "Organization", "text": "Quellwind Express"}
+    ]},
+    {"id": "m07", "entities": [
+      {"category": "PhoneNumber", "text": "0151 / 987 654 32"},
+      {"category": "Email", "text": "jolanthe.brueckner@example.org"}
+    ]},
+    {"id": "m08", "entities": [
+      {"category": "InternationalBankingAccountNumber", "text": "DE89370400440532013000"},
+      {"category": "Quantity", "text": "3.450 €"}
+    ]},
+    {"id": "m09", "entities": [
+      {"category": "Organization", "text": "Arbeitsgericht Hamburg"}
+    ]},
+    {"id": "m10", "entities": [
+      {"category": "PersonType", "text": "Kollege"},
+      {"category": "Person", "text": "Bartholomäus Quintenbrink"}
+    ]},
+    {"id": "m11", "entities": [
+      {"category": "Person", "text": "Detlef Ommerborn"}
+    ]},
+    {"id": "m12", "entities": [
+      {"category": "Person", "text": "Jolanthe"}
+    ]},
+    {"id": "m13", "entities": [
+      {"category": "Person", "text": "Brueckner-Hasselbach"},
+      {"category": "DateTime", "text": "01.04.2014"},
+      {"category": "Organization", "text": "Quellwind"}
+    ]}
+  ]
+}

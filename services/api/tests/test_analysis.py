@@ -1,0 +1,319 @@
+"""M7: confirmation → analysis → report; access, export, deadlines, citations.
+
+Synthetic data only.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from typing import Any
+
+import pypdfium2 as pdfium
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
+
+from casepal_api.auth import StaffRole
+from casepal_api.db import Fact
+from casepal_api.services import Services
+from casepal_core.sealed import ReceiptKey
+from casepal_llm.interceptor import RecordingBackend
+from casepal_llm.testing import MockStep, ScriptedBackend, WireToolCall
+
+from .conftest import Auth, Clock, H, Invite
+
+LAWYER = StaffRole.HANDLING_LAWYER
+ASSISTANT = StaffRole.ASSISTANT
+
+FACTS = {
+    "zugang_datum": ("03.11.2026, persönlich übergeben", "sicher"),
+    "kuendigung_form": ("schriftlich, Original unterschrieben", "sicher"),
+    "unterzeichner": ("[VORGESETZTER_1], Niederlassungsleitung, ohne Vollmacht", "sicher"),
+    "kuendigungsart": ("ordentlich zum 31.01.2027", "sicher"),
+    "beschaeftigt_seit": ("01.04.2014", "sicher"),
+    "betriebsgroesse": ("200–499 Mitarbeiter", "vermutet"),
+    "betriebsrat": ("Ja, es gibt einen Betriebsrat.", "sicher"),
+    "gruende": ("Umstrukturierung, meine Stelle falle weg", "sicher"),
+    "abmahnungen": ("Nein, keine.", "sicher"),
+    "sonderkuendigungsschutz": ("Nein.", "sicher"),
+    "vertragsart": ("unbefristet, Vollzeit", "sicher"),
+    "bruttogehalt": ("3.450 €", "sicher"),
+    "weitere_umstaende": ("Arbeitsort ist Hamburg.", "sicher"),
+    "rechtsfrage_mandant": ("Habe ich Chancen, meinen Job zu behalten?", "sicher"),
+}
+REAL_NAMES = ["Detlef Ommerborn", "Jolanthe Brückner-Hasselbach", "Ommerborn"]
+
+
+def _add_facts(services: Services, receipts: ReceiptKey, case_id: str, **override: str) -> None:
+    sessions: sessionmaker[Session] = services.sessions
+    with sessions.begin() as s:
+        for key, (value, certainty) in FACTS.items():
+            value = override.get(key, value)
+            sealed = receipts.seal_pseudonymised(value, case_id)
+            s.add(
+                Fact(
+                    case_id=case_id,
+                    key=key,
+                    value=sealed.text,
+                    value_provenance="pseudonymised",
+                    value_receipt=sealed.receipt,
+                    certainty=certainty,
+                    source_kind="message",
+                )
+            )
+
+
+def _confirm(client: TestClient) -> None:
+    summary = client.get("/intake/summary", headers=H).json()
+    r = client.post(
+        "/intake/confirm", json={"fact_ids": summary["fact_ids"], "confirmed": True}, headers=H
+    )
+    assert r.status_code == 200, r.text
+
+
+def _report(client: TestClient, auth: Auth, case_id: str, view: str = "pseudonymised") -> Any:
+    lawyer = auth("lawyer-1", LAWYER)
+    reports = client.get(f"/staff/cases/{case_id}/reports", headers=lawyer).json()["reports"]
+    assert reports, reports
+    assert reports[0]["status"] == "ready", reports
+    r = client.get(
+        f"/staff/cases/{case_id}/reports/{reports[0]['id']}", params={"view": view}, headers=lawyer
+    )
+    assert r.status_code == 200, r.text
+    return reports[0]["id"], r.json()["report"]
+
+
+@pytest.fixture
+def reported(
+    client: TestClient, session: Invite, services: Services, receipts: ReceiptKey
+) -> Invite:
+    _add_facts(services, receipts, session.case_id)
+    _confirm(client)
+    return session
+
+
+def test_confirmation_produces_a_report(client: TestClient, auth: Auth, reported: Invite) -> None:
+    _, report = _report(client, auth, reported.case_id)
+    issues = [a["issue"] for a in report["wuerdigung"]]
+    for key in ("klagefrist", "schriftform", "vollmacht", "betriebsrat", "betriebsbedingt"):
+        assert key in issues
+    assert "ausserordentlich" not in issues
+    assert "befristung" not in issues
+    assert report["meta"]["confirmed_by_client"] is True
+    assert report["meta"]["facts_confirmed"] == len(FACTS)
+    # mock model output is structured and its citations are checked against the index
+    klagefrist = next(a for a in report["wuerdigung"] if a["issue"] == "klagefrist")
+    assert klagefrist["status"] == "ok"
+    assert "§ 4 KSchG – Anrufung des Arbeitsgerichts" in klagefrist["obersatz"]  # a real source
+    assert klagefrist["obersatz"].startswith("[MOCK]")
+    assert klagefrist["sources"][0]["label"].startswith("[Q1] § 4 KSchG")
+    assert {c["display"]: c["status"] for c in klagefrist["citations"]}["§ 4 KSchG"] == "verified"
+    assert any(s["citation"] == "§ 4 KSchG" and s["version_date"] for s in report["quellen"])
+    assert report["nicht_abgedeckt"]
+    assert "Landesrecht" in report["nicht_abgedeckt"][0]
+
+
+def test_tatbestand_is_chronological_and_separates_disputed(
+    client: TestClient, auth: Auth, reported: Invite
+) -> None:
+    _, report = _report(client, auth, reported.case_id)
+    t = report["tatbestand"]
+    dated = [e["key"] for e in t["unstreitig"] if e["dates"]]
+    labels = {e["key"]: e["label"] for e in t["unstreitig"]}
+    assert labels["beschaeftigt_seit"] == "Beschäftigt seit"  # short report label
+    assert dated[:3] == ["beschaeftigt_seit", "zugang_datum", "kuendigungsart"]
+    disputed = {e["key"]: e["reasons"] for e in t["streitig"]}
+    assert disputed["betriebsgroesse"] == ["nur vermutet"]
+    assert "streitig" in disputed["gruende"][0]
+    assert [e["key"] for e in t["fragen_mandant"]] == ["rechtsfrage_mandant"]
+
+
+def test_deadline_is_computed_in_code(client: TestClient, auth: Auth, reported: Invite) -> None:
+    _, report = _report(client, auth, reported.case_id)
+    (deadline,) = report["fristen"]
+    assert deadline["end"] == "2026-11-24"  # Tue 03.11. + 3 weeks; Hamburg detected, no holiday
+    assert deadline["urgent"] is True
+    assert deadline["remaining_days"] == 0
+    assert "zu bestätigen" in deadline["note"]
+    assert any("Klagefrist läuft in 0 Tag" in r["text"] for r in report["risiken"])
+    assert any(r["basis"] == "§ 174 BGB" for r in report["risiken"])
+
+
+def test_report_stays_pseudonymised_and_sources_naming_the_case_are_excluded(
+    client: TestClient, auth: Auth, reported: Invite, recording: RecordingBackend
+) -> None:
+    _, report = _report(client, auth, reported.case_id)
+    raw = json.dumps(report, ensure_ascii=False)
+    assert "[VORGESETZTER_1]" in raw
+    assert not any(name in raw for name in REAL_NAMES)
+    assert any(g["kind"] == "sources_excluded" for g in report["luecken"])  # decision KARE…78
+    recording.assert_no_leaks(REAL_NAMES)  # nothing of the case reached the model
+    analysis = [r for r in recording.records if r.purpose == "analysis_issue"]
+    assert len(analysis) == len(report["wuerdigung"])
+
+
+def test_real_names_only_for_the_handling_lawyer(
+    client: TestClient, auth: Auth, reported: Invite
+) -> None:
+    case_id = reported.case_id
+    lawyer = auth("lawyer-1", LAWYER)
+    assert (
+        client.post(
+            f"/staff/cases/{case_id}/assignments",
+            json={"oid": "assistant-1", "role": "assistant"},
+            headers=lawyer,
+        ).status_code
+        == 201
+    )
+    report_id, real = _report(client, auth, case_id, view="real")
+    assert "Detlef Ommerborn" in json.dumps(real, ensure_ascii=False)
+    assistant = auth("assistant-1", ASSISTANT)
+    url = f"/staff/cases/{case_id}/reports/{report_id}"
+    assert client.get(url, headers=assistant).status_code == 200
+    assert client.get(url, params={"view": "real"}, headers=assistant).status_code == 404
+    assert (
+        client.get(f"{url}/export.pdf", params={"view": "real"}, headers=assistant).status_code
+        == 404
+    )
+    stranger = auth("lawyer-2", LAWYER)
+    assert client.get(url, headers=stranger).status_code == 404
+    assert client.post(f"/staff/cases/{case_id}/reports", headers=assistant).status_code == 404
+    assert client.get(url, params={"view": "x"}, headers=lawyer).status_code == 422
+
+
+def _pdf_text(data: bytes) -> str:
+    doc = pdfium.PdfDocument(data)
+    return "\n".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
+
+
+def test_exports(client: TestClient, auth: Auth, reported: Invite) -> None:
+    lawyer = auth("lawyer-1", LAWYER)
+    report_id, _ = _report(client, auth, reported.case_id)
+    base = f"/staff/cases/{reported.case_id}/reports/{report_id}"
+    pdf = client.get(f"{base}/export.pdf", headers=lawyer)
+    assert pdf.status_code == 200
+    assert pdf.content.startswith(b"%PDF")
+    assert pdf.headers["cache-control"] == "no-store"
+    text = _pdf_text(pdf.content)
+    assert "Analysebericht" in text
+    assert "Klagefrist" in text
+    assert "[VORGESETZTER_1]" in text
+    assert "Ommerborn" not in text
+    real_pdf = _pdf_text(
+        client.get(f"{base}/export.pdf", params={"view": "real"}, headers=lawyer).content
+    )
+    assert "Detlef Ommerborn" in real_pdf
+    docx = client.get(f"{base}/export.docx", params={"view": "real"}, headers=lawyer)
+    assert docx.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(docx.content)) as archive:
+        xml = archive.read("word/document.xml").decode()
+    assert "Rechtliche Würdigung" in xml
+    assert "Detlef Ommerborn" in xml
+    assert client.get(f"{base}/export.odt", headers=lawyer).status_code == 404
+
+
+def test_fabricated_citations_are_flagged(
+    client: TestClient,
+    auth: Auth,
+    session: Invite,
+    services: Services,
+    receipts: ReceiptKey,
+    mock_backend: ScriptedBackend,
+) -> None:
+    args = {
+        "obersatz": "Die Klage könnte nach § 4 S. 1 KSchG fristgerecht sein.",
+        "voraussetzungen": "Vgl. § 999 BGB und BAG 9 AZR 111/11 sowie BAG 2 AZR 977/99.",
+        "subsumtion": "„innerhalb von drei Wochen nach Zugang der schriftlichen Kündigung Klage“",
+        "ergebnis": "Fristgerecht, wenn bis zum Fristende Klage erhoben wird.",
+        "konfidenz": "mittel",
+        "offene_fragen": "Zugangsnachweis.",
+    }
+
+    def responder(request: Any) -> MockStep:
+        if request.purpose == "analysis_issue":
+            call = WireToolCall(id="c1", name="gutachten", arguments=json.dumps(args))
+            return MockStep(tool_calls=(call,))
+        return MockStep(text="ok")
+
+    mock_backend.responder = responder
+    _add_facts(services, receipts, session.case_id)
+    _confirm(client)
+    _, report = _report(client, auth, session.case_id)
+    klagefrist = next(a for a in report["wuerdigung"] if a["issue"] == "klagefrist")
+    status = {c["display"]: (c["status"], c["reason"]) for c in klagefrist["citations"]}
+    assert status["§ 4 KSchG"] == ("verified", "found")
+    assert status["§ 999 BGB"] == ("unverified", "not_in_index")
+    assert status["9 AZR 111/11"] == ("unverified", "not_in_index")
+    assert status["BAG, Urteil vom 12.03.2024 – 2 AZR 977/99"][0] == "verified"
+    quote = next(c for c in klagefrist["citations"] if c["kind"] == "quote")
+    assert quote["status"] == "verified"
+    assert klagefrist["unverified"] == 2
+    assert any(g["kind"] == "unverified_citations" for g in report["luecken"])
+
+
+def test_model_failure_marks_the_report_failed(
+    client: TestClient,
+    auth: Auth,
+    session: Invite,
+    services: Services,
+    receipts: ReceiptKey,
+    mock_backend: ScriptedBackend,
+) -> None:
+    def broken(request: Any) -> MockStep:
+        raise TimeoutError
+
+    mock_backend.responder = broken
+    _add_facts(services, receipts, session.case_id)
+    _confirm(client)  # the submission itself succeeds
+    lawyer = auth("lawyer-1", LAWYER)
+    reports = client.get(f"/staff/cases/{session.case_id}/reports", headers=lawyer).json()
+    assert reports["reports"][0]["status"] == "failed"
+    assert reports["reports"][0]["reason"] == "timeouterror"
+    mock_backend.responder = None
+    rerun = client.post(f"/staff/cases/{session.case_id}/reports", headers=lawyer)
+    assert rerun.status_code == 202
+    assert rerun.json()["status"] == "ready"
+
+
+def test_urgent_alert_when_receipt_date_is_recorded(
+    client: TestClient, auth: Auth, session: Invite, clock: Clock
+) -> None:
+    r = client.put(
+        "/intake/summary/facts/zugang_datum",
+        json={"value": "Ich habe sie am 10.11.2026 erhalten."},
+        headers=H,
+    )
+    assert r.status_code == 200, r.text
+    lawyer = auth("lawyer-1", LAWYER)
+    alerts = client.get(f"/staff/cases/{session.case_id}/alerts", headers=lawyer).json()["alerts"]
+    assert [(a["kind"], a["due_date"]) for a in alerts] == [("deadline_urgent", "2026-12-01")]
+    deadlines = client.get(f"/staff/cases/{session.case_id}/deadlines", headers=lawyer).json()
+    assert deadlines["deadlines"][0]["end"] == "2026-12-01"
+    ack = client.post(
+        f"/staff/cases/{session.case_id}/alerts/{alerts[0]['id']}/ack", headers=lawyer
+    )
+    assert ack.status_code == 200
+
+
+def test_bundesland_changes_the_deadline(
+    client: TestClient, auth: Auth, session: Invite, services: Services, receipts: ReceiptKey
+) -> None:
+    lawyer = auth("lawyer-1", LAWYER)
+    case_id = session.case_id
+    # Zugang Fri 10.10.2025 → Fri 31.10.2025: Reformationstag in Hamburg, not in Bavaria
+    _add_facts(services, receipts, case_id, zugang_datum="10.10.2025")
+    url = f"/staff/cases/{case_id}/deadlines"
+    assert client.get(url, headers=lawyer).json()["deadlines"][0]["end"] == "2025-11-03"  # HH
+    assert (
+        client.put(
+            f"/staff/cases/{case_id}/bundesland", json={"bundesland": "BY"}, headers=lawyer
+        ).status_code
+        == 200
+    )
+    assert client.get(url, headers=lawyer).json()["deadlines"][0]["end"] == "2025-10-31"
+    bad = client.put(
+        f"/staff/cases/{case_id}/bundesland", json={"bundesland": "XX"}, headers=lawyer
+    )
+    assert bad.status_code == 422

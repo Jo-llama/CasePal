@@ -1,0 +1,93 @@
+"""Real detectors: Presidio + German spaCy model (slow) and the Azure replay."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from casepal_core.pii import EntityType
+from casepal_pseudo.detectors.azure_language import AzureReplayDetector, _chunks
+from casepal_pseudo.detectors.base import DetectorUnavailable
+from casepal_pseudo.detectors.presidio_de import PresidioDetector
+
+RECORDING = Path(__file__).resolve().parents[1] / "recordings" / "azure_pii_corpus.json"
+
+
+def _found(detector: PresidioDetector, text: str) -> set[tuple[str, EntityType | None]]:
+    return {(text[s.start : s.end], s.entity_type) for s in detector.detect(text)}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("text", "value", "entity"),
+    [
+        ("Meine Steuer-ID ist 86 095 742 719.", "86 095 742 719", EntityType.STEUER_ID),
+        ("SV-Nummer 65 170839 J 003", "65 170839 J 003", EntityType.SV_NUMMER),
+        ("Personalnummer: P-47110815", "P-47110815", EntityType.PERSONALNUMMER),
+        ("Kennzeichen HH-JB 4711", "HH-JB 4711", EntityType.KFZ_KENNZEICHEN),
+        ("Aktenzeichen 3 Ca 4711/26", "3 Ca 4711/26", EntityType.OTHER_ID),
+        ("Ich wohne im Fliederweg 17a.", "Fliederweg 17a", EntityType.ADDRESS),
+        ("PLZ 21079 Hamburg", "21079 Hamburg", EntityType.ADDRESS),
+        (
+            "bei der Quellwind Logistik Nord GmbH",
+            "Quellwind Logistik Nord GmbH",
+            EntityType.ORGANISATION,
+        ),
+        (
+            "Mail an rieke.vandersee@quellwind-logistik.example",
+            "rieke.vandersee@quellwind-logistik.example",
+            EntityType.EMAIL,
+        ),
+        ("Handy 0151 98765432", "0151 98765432", EntityType.PHONE),
+        ("IBAN DE89 3704 0044 0532 0130 00", "DE89 3704 0044 0532 0130 00", EntityType.IBAN),
+    ],
+)
+def test_german_identifiers(
+    presidio: PresidioDetector, text: str, value: str, entity: EntityType
+) -> None:
+    assert (value, entity) in _found(presidio, text)
+
+
+@pytest.mark.slow
+def test_dates_are_not_swallowed(presidio: PresidioDetector) -> None:
+    text = "Herr Ommerborn hat mir am 3. November 2026 die Kündigung übergeben."
+    for surface, _ in _found(presidio, text):
+        assert "November" not in surface
+        assert "mir am" not in surface
+
+
+@pytest.mark.slow
+def test_person_names(presidio: PresidioDetector) -> None:
+    found = _found(presidio, "Mein Kollege Bartholomäus Quintenbrink war dabei.")
+    assert ("Bartholomäus Quintenbrink", EntityType.PERSON) in found
+
+
+def test_replay_finds_recorded_entities() -> None:
+    replay = AzureReplayDetector(RECORDING)
+    spans = replay.detect("Gestern hat Detlef Ommerborn angerufen.")
+    assert [(s.entity_type, s.label) for s in spans if s.entity_type] == [
+        (EntityType.PERSON, "Person"),
+        (EntityType.PERSON, "Person"),  # "Detlef Ommerborn" and "Ommerborn"
+    ]
+
+
+def test_replay_outage() -> None:
+    with pytest.raises(DetectorUnavailable):
+        AzureReplayDetector(RECORDING, available=False).detect("x")
+
+
+def test_replay_recording_is_labelled_honestly() -> None:
+    assert (
+        "HAND-AUTHORED" in AzureReplayDetector(RECORDING).source
+        or "recorded" in AzureReplayDetector(RECORDING).source
+    )
+
+
+def test_azure_chunks_respect_limit_and_offsets() -> None:
+    text = ("Wort " * 2500).strip()
+    chunks = _chunks(text)
+    assert all(len(c) <= 5000 for _, c in chunks)
+    assert "".join(c for _, c in chunks) == text
+    for base, c in chunks:
+        assert text[base : base + len(c)] == c

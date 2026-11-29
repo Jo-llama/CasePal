@@ -1,0 +1,209 @@
+# Prüfungspunkte (claim bases and defences) for dismissal cases (ADR-0021).
+# Which issues are examined is decided by code from these rules, not by the model:
+#   always: true            → examined in every case
+#   triggers                → examined if a pattern matches a recorded fact (case-insensitive);
+#                             "fact: '*'" means any fact; "unless" vetoes a match
+#   tenure_below_months     → examined if beschaeftigt_seit is less than N months before Zugang
+# norms are looked up directly in the index (exact §, every Absatz, with Stand);
+# query is public search text for further norms and decisions (never case text).
+
+template: kuendigung
+issues:
+  - key: klagefrist
+    title: Klagefrist und Klageantrag
+    question: >-
+      Kann die Unwirksamkeit der Kündigung noch fristgerecht mit der Kündigungsschutzklage geltend
+      gemacht werden, und was gilt bei Versäumung der Frist?
+    norms: ["§ 4 KSchG", "§ 5 KSchG", "§ 7 KSchG"]
+    query: Klagefrist drei Wochen Zugang schriftliche Kündigung Feststellungsklage nachträgliche Zulassung
+    always: true
+
+  - key: zugang
+    title: Zugang der Kündigung
+    question: Wann ist die Kündigung zugegangen, und ist der Zugang nachweisbar?
+    norms: ["§ 130 BGB"]
+    query: Zugang Willenserklärung unter Abwesenden Briefkasten Einwurf Kündigung
+    always: true
+
+  - key: schriftform
+    title: Schriftform der Kündigung
+    question: Genügt die Kündigung der gesetzlichen Schriftform?
+    norms: ["§ 623 BGB", "§ 126 BGB", "§ 125 BGB"]
+    query: Schriftform Kündigung eigenhändige Unterschrift elektronische Form ausgeschlossen Nichtigkeit
+    always: true
+
+  - key: vollmacht
+    title: Kündigungsberechtigung und Vollmacht
+    question: >-
+      War die unterzeichnende Person zur Kündigung berechtigt, und kommt eine Zurückweisung mangels
+      Vollmachtsurkunde in Betracht?
+    norms: ["§ 174 BGB", "§ 180 BGB", "§ 164 BGB"]
+    query: Zurückweisung Kündigung fehlende Vollmachtsurkunde unverzüglich Personalleiter Inkenntnissetzen
+    triggers:
+      - { fact: unterzeichner, pattern: "vollmacht|personal|\\bhr\\b|abteilungsleit|prokur|vorgesetzt|teamleit|niederlassungsleit|im auftrag|i\\. ?a\\.|i\\. ?v\\." }
+
+  - key: anwendbarkeit_kschg
+    title: Anwendbarkeit des Kündigungsschutzgesetzes
+    question: Ist das KSchG anwendbar (Wartezeit von sechs Monaten, Betriebsgröße)?
+    norms: ["§ 1 KSchG", "§ 23 KSchG"]
+    query: Kleinbetrieb Schwellenwert zehn Arbeitnehmer Wartezeit sechs Monate Geltungsbereich Kündigungsschutzgesetz
+    always: true
+
+  - key: wartezeit
+    title: Kündigung in den ersten sechs Monaten
+    question: >-
+      Greift der allgemeine Kündigungsschutz wegen der Wartezeit noch nicht, und welche Frist gilt
+      in der Probezeit?
+    norms: ["§ 1 KSchG", "§ 622 BGB"]
+    query: Wartezeit sechs Monate Probezeit Kündigungsfrist zwei Wochen treuwidrige Kündigung
+    tenure_below_months: 6
+    triggers:
+      - { fact: vertragsart, pattern: "probezeit" }
+
+  - key: soziale_rechtfertigung
+    title: Soziale Rechtfertigung (§ 1 Abs. 2 KSchG)
+    question: >-
+      Ist die Kündigung durch Gründe in der Person, im Verhalten oder durch dringende betriebliche
+      Erfordernisse bedingt?
+    norms: ["§ 1 KSchG"]
+    query: sozial ungerechtfertigt personenbedingt verhaltensbedingt betriebsbedingt Kündigung Prognose
+    always: true
+
+  - key: verhaltensbedingt
+    title: Verhaltensbedingte Kündigung und Abmahnung
+    question: Liegt ein Pflichtverstoß vor, und war eine vorherige Abmahnung erforderlich und erteilt?
+    norms: ["§ 1 KSchG", "§ 314 BGB"]
+    query: verhaltensbedingte Kündigung Abmahnung erforderlich Pflichtverletzung Verhältnismäßigkeit Interessenabwägung
+    triggers:
+      - { fact: gruende, pattern: "abmahn|verhalten|verspät|unpünkt|arbeitsverweiger|diebstahl|beleidig|pflicht|fehlverhalten|arbeitszeitbetrug" }
+      - { fact: abmahnungen, pattern: "\\bja\\b|abmahnung|\\d{1,2}\\.\\d{1,2}\\.\\d{2,4}", unless: "^\\s*(nein|keine)" }
+
+  - key: betriebsbedingt
+    title: Betriebsbedingte Kündigung und Sozialauswahl
+    question: >-
+      Liegen dringende betriebliche Erfordernisse vor, ist die Sozialauswahl korrekt, und kommt
+      ein Abfindungsanspruch nach § 1a KSchG in Betracht?
+    norms: ["§ 1 KSchG", "§ 1a KSchG"]
+    query: betriebsbedingte Kündigung Wegfall Arbeitsplatz unternehmerische Entscheidung Sozialauswahl Weiterbeschäftigung
+    triggers:
+      - { fact: gruende, pattern: "betriebsbedingt|umstrukturier|restrukturier|wegfall|auftragsrückgang|auftragsmangel|schließung|stilllegung|stellenabbau|outsourc|verlagerung" }
+
+  - key: personenbedingt
+    title: Personenbedingte Kündigung (Krankheit)
+    question: >-
+      Trägt eine negative Gesundheitsprognose mit erheblicher Beeinträchtigung betrieblicher
+      Interessen die Kündigung, und wurde ein betriebliches Eingliederungsmanagement angeboten?
+    norms: ["§ 1 KSchG", "§ 167 SGB IX"]
+    query: krankheitsbedingte Kündigung negative Prognose betriebliches Eingliederungsmanagement Fehlzeiten
+    triggers:
+      - { fact: gruende, pattern: "krank|arbeitsunfähig|fehlzeit|gesundheit|bem\\b|eingliederung" }
+
+  - key: betriebsrat
+    title: Anhörung des Betriebsrats
+    question: Wurde der Betriebsrat vor der Kündigung ordnungsgemäß angehört?
+    norms: ["§ 102 BetrVG"]
+    query: Anhörung Betriebsrat vor jeder Kündigung Unwirksamkeit ohne Anhörung Widerspruch Weiterbeschäftigung
+    triggers:
+      - { fact: betriebsrat, pattern: "\\bja\\b|vorhanden|gibt es|haben einen|existiert", unless: "^\\s*(nein|kein|weiß nicht|unbekannt)" }
+
+  - key: mutterschutz
+    title: Sonderkündigungsschutz – Schwangerschaft und Mutterschutz
+    question: Besteht ein Kündigungsverbot wegen Schwangerschaft oder nach der Entbindung?
+    norms: ["§ 17 MuSchG"]
+    query: Kündigungsverbot Schwangerschaft Mitteilung zwei Wochen Zulässigkeitserklärung Behörde
+    triggers:
+      - { fact: "*", pattern: "schwanger|mutterschutz|entbindung" }
+
+  - key: elternzeit
+    title: Sonderkündigungsschutz – Elternzeit
+    question: Besteht Sonderkündigungsschutz wegen verlangter oder angetretener Elternzeit?
+    norms: ["§ 18 BEEG"]
+    query: Kündigungsschutz Elternzeit verlangt Zulässigkeitserklärung oberste Landesbehörde
+    triggers:
+      - { fact: "*", pattern: "elternzeit" }
+
+  - key: schwerbehinderung
+    title: Sonderkündigungsschutz – Schwerbehinderung und Gleichstellung
+    question: >-
+      Bedurfte die Kündigung der Zustimmung des Integrationsamts, und wurde die
+      Schwerbehindertenvertretung beteiligt?
+    norms: ["§ 168 SGB IX", "§ 173 SGB IX", "§ 178 SGB IX", "§ 2 SGB IX"]
+    query: Zustimmung Integrationsamt Kündigung schwerbehinderter Mensch Gleichstellung Schwerbehindertenvertretung
+    triggers:
+      - { fact: "*", pattern: "schwerbehind|gleichgestellt|gleichstellung|\\bgdb\\b|grad der behinderung" }
+
+  - key: amtstraeger
+    title: Sonderkündigungsschutz – Betriebsratsamt und Wahlbewerber
+    question: Ist die ordentliche Kündigung wegen eines Amtes im Betriebsverfassungsrecht ausgeschlossen?
+    norms: ["§ 15 KSchG", "§ 103 BetrVG"]
+    query: Kündigungsschutz Betriebsratsmitglied Wahlvorstand Wahlbewerber Zustimmung Betriebsrat außerordentliche Kündigung
+    triggers:
+      - { fact: sonderkuendigungsschutz, pattern: "betriebsrat|wahlvorstand|wahlbewerb|jugend- und auszubildendenvertret|\\bjav\\b" }
+
+  - key: pflegezeit
+    title: Sonderkündigungsschutz – Pflegezeit
+    question: Besteht Kündigungsschutz wegen angekündigter oder laufender Pflegezeit?
+    norms: ["§ 5 PflegeZG"]
+    query: Kündigungsschutz Pflegezeit kurzzeitige Arbeitsverhinderung Ankündigung
+    triggers:
+      - { fact: "*", pattern: "pflegezeit|pflege von|pflegebedürftig|angehörige pfleg" }
+
+  - key: kuendigungsfrist
+    title: Kündigungsfrist
+    question: Ist die gesetzliche oder vertragliche Kündigungsfrist eingehalten?
+    norms: ["§ 622 BGB"]
+    query: Kündigungsfrist Betriebszugehörigkeit verlängerte Frist Ende Kalendermonat Auslegung zum nächstzulässigen Termin
+    always: true
+
+  - key: ausserordentlich
+    title: Außerordentliche (fristlose) Kündigung
+    question: >-
+      Liegt ein wichtiger Grund vor, und wurde die Zwei-Wochen-Frist des § 626 Abs. 2 BGB
+      eingehalten?
+    norms: ["§ 626 BGB"]
+    query: außerordentliche Kündigung wichtiger Grund Interessenabwägung Kündigungserklärungsfrist zwei Wochen Kenntnis
+    triggers:
+      - { fact: kuendigungsart, pattern: "fristlos|außerordentlich|ausserordentlich|sofort" }
+
+  - key: aenderungskuendigung
+    title: Änderungskündigung
+    question: Liegt eine Änderungskündigung vor, und wurde das Angebot fristgerecht unter Vorbehalt angenommen?
+    norms: ["§ 2 KSchG", "§ 4 KSchG"]
+    query: Änderungskündigung Annahme unter Vorbehalt drei Wochen soziale Rechtfertigung Änderung Arbeitsbedingungen
+    triggers:
+      - { fact: kuendigungsart, pattern: "änderung|aenderung|neue bedingungen|anderen arbeitsplatz" }
+
+  - key: befristung
+    title: Befristung
+    question: Ist eine Befristung wirksam vereinbart, und ist die Entfristungsklage fristgerecht?
+    norms: ["§ 14 TzBfG", "§ 15 TzBfG", "§ 16 TzBfG", "§ 17 TzBfG"]
+    query: Befristung sachgrundlos Schriftform Entfristungsklage drei Wochen vereinbartes Ende
+    triggers:
+      - { fact: vertragsart, pattern: "befristet", unless: "unbefristet" }
+
+  - key: massenentlassung
+    title: Massenentlassung
+    question: Ist eine Massenentlassungsanzeige erforderlich und ordnungsgemäß erstattet?
+    norms: ["§ 17 KSchG"]
+    query: Massenentlassungsanzeige Agentur für Arbeit Konsultationsverfahren Betriebsrat Schwellenwerte
+    triggers:
+      - { fact: "*", pattern: "massenentlass|stellenabbau|viele kollegen|mehrere kollegen|zahlreiche kündigungen|ganze abteilung" }
+
+  - key: abfindung
+    title: Abfindung und Auflösung
+    question: >-
+      Kommt eine Abfindung in Betracht (Angebot nach § 1a KSchG, Auflösungsantrag, Vergleich), und
+      was ist bei einem angebotenen Aufhebungsvertrag zu beachten?
+    norms: ["§ 1a KSchG", "§ 9 KSchG", "§ 10 KSchG"]
+    query: Abfindung Angebot Hinweis Kündigungserklärung halbes Monatsverdienst Auflösungsantrag Aufhebungsvertrag
+    triggers:
+      - { fact: abfindungsangebot, pattern: ".", unless: "^\\s*(nein|kein|keine|nicht)" }
+      - { fact: kuendigungsart, pattern: "abfindung|1a" }
+
+  - key: diskriminierung
+    title: Benachteiligung nach dem AGG
+    question: Gibt es Indizien für eine Benachteiligung wegen eines in § 1 AGG genannten Grundes?
+    norms: ["§ 1 AGG", "§ 7 AGG", "§ 15 AGG", "§ 22 AGG", "§ 2 AGG"]
+    query: Benachteiligung Kündigung Alter Geschlecht Behinderung ethnische Herkunft Indizien Beweislast Entschädigung
+    triggers:
+      - { fact: "*", pattern: "\\balter\\b|zu alt|jünger|herkunft|ausländ|geschlecht|religion|diskrimin|benachteilig|hautfarbe|sexuell" }

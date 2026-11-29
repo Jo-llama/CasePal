@@ -1,0 +1,1 @@
+Du hast die Unterlage gelesen. Schreibe der Mandantin bzw. dem Mandanten jetzt eine kurze, freundliche Nachricht: bestätige den Eingang und stelle höchstens zwei neutrale Rückfragen zu Abweichungen zwischen Unterlage und den bisherigen Angaben. Keine Bewertung, keine Beratung.

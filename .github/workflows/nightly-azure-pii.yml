@@ -1,0 +1,41 @@
+name: nightly-azure-pii-drift
+
+# ADR-0003: CI replays recorded Azure AI Language PII results. This job runs the synthetic corpus
+# against the real endpoint every night and fails if Azure's results drift from the recording.
+# Until the Azure environment exists (M9) the job fails with "not configured" on purpose.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write  # OIDC federation to Azure — no secrets stored
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check configuration
+        env:
+          ENDPOINT: ${{ vars.AZURE_LANGUAGE_ENDPOINT }}
+          CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+        run: |
+          if [ -z "$ENDPOINT" ] || [ -z "$CLIENT_ID" ]; then
+            echo "::error::Azure AI Language drift check is not configured (set repository variables AZURE_LANGUAGE_ENDPOINT, AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID)."
+            exit 1
+          fi
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --all-packages --frozen
+      - name: Compare real Azure results with the recording (synthetic corpus only)
+        run: uv run python -m casepal_pseudo.azure_drift --endpoint "${{ vars.AZURE_LANGUAGE_ENDPOINT }}"

@@ -1,0 +1,188 @@
+name: deploy
+
+# Deployment pipeline (ADR-0023). OIDC federation to Azure — no secrets in GitHub.
+# dev: every push to main once the repository variable DEPLOY_ENABLED is "true" (set it after the
+# runbook's prerequisites, docs/deployment.md). staging / prod: manual, with approval.
+# Per-environment variables (GitHub → Settings → Environments → <env>):
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP,
+#   CASEPAL_PREFIX, POSTGRES_ADMIN_GROUP_ID, POSTGRES_ADMIN_GROUP_NAME, DEPLOY_PRINCIPAL_ID,
+#   ENTRA_API_AUDIENCE, ENTRA_VAULT_AUDIENCE, ENTRA_PSEUDONYMIZER_AUDIENCE, ENTRA_VAULT_APP_ID,
+#   ENTRA_PSEUDONYMIZER_APP_ID, NEXT_PUBLIC_ENTRA_CLIENT_ID, NEXT_PUBLIC_ENTRA_API_SCOPE,
+#   EMAIL_DOMAIN, SMS_SENDER, STAFF_ALLOWED_IPS (prod)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, staging, prod]
+        default: dev
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+env:
+  ENV_NAME: ${{ inputs.environment || 'dev' }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  base:
+    name: Infrastructure (without apps)
+    # pushes deploy only when Azure is set up; manual runs always proceed
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    outputs:
+      registry: ${{ steps.out.outputs.registry }}
+      keyvault: ${{ steps.out.outputs.keyvault }}
+    env:
+      CASEPAL_PREFIX: ${{ vars.CASEPAL_PREFIX }}
+      POSTGRES_ADMIN_GROUP_ID: ${{ vars.POSTGRES_ADMIN_GROUP_ID }}
+      POSTGRES_ADMIN_GROUP_NAME: ${{ vars.POSTGRES_ADMIN_GROUP_NAME }}
+      DEPLOY_PRINCIPAL_ID: ${{ vars.DEPLOY_PRINCIPAL_ID }}
+      ENTRA_API_AUDIENCE: ${{ vars.ENTRA_API_AUDIENCE }}
+      ENTRA_VAULT_AUDIENCE: ${{ vars.ENTRA_VAULT_AUDIENCE }}
+      ENTRA_PSEUDONYMIZER_AUDIENCE: ${{ vars.ENTRA_PSEUDONYMIZER_AUDIENCE }}
+      ENTRA_VAULT_APP_ID: ${{ vars.ENTRA_VAULT_APP_ID }}
+      ENTRA_PSEUDONYMIZER_APP_ID: ${{ vars.ENTRA_PSEUDONYMIZER_APP_ID }}
+      EMAIL_DOMAIN: ${{ vars.EMAIL_DOMAIN }}
+      SMS_SENDER: ${{ vars.SMS_SENDER }}
+      STAFF_ALLOWED_IPS: ${{ vars.STAFF_ALLOWED_IPS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Resource group
+        run: az group create -n "${{ vars.AZURE_RESOURCE_GROUP }}" -l germanywestcentral --tags workload=casepal environment=$ENV_NAME -o none
+      - name: What-if
+        run: |
+          az deployment group what-if -g "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            -f infra/bicep/main.bicep -p infra/bicep/env/$ENV_NAME.bicepparam -p deployApps=false
+      - name: Deploy base
+        run: |
+          az deployment group create -g "${{ vars.AZURE_RESOURCE_GROUP }}" -n "casepal-base-$IMAGE_TAG" \
+            -f infra/bicep/main.bicep -p infra/bicep/env/$ENV_NAME.bicepparam -p deployApps=false -o none
+      - id: out
+        run: |
+          q() { az deployment group show -g "${{ vars.AZURE_RESOURCE_GROUP }}" -n "casepal-base-$IMAGE_TAG" --query "properties.outputs.$1.value" -o tsv; }
+          echo "registry=$(q registry)" >> "$GITHUB_OUTPUT"
+          echo "keyvault=$(q keyVaultName)" >> "$GITHUB_OUTPUT"
+      - name: Generated secrets (first run only)
+        run: |
+          kv="${{ steps.out.outputs.keyvault }}"
+          rg="${{ vars.AZURE_RESOURCE_GROUP }}"
+          if az resource show -g "$rg" --resource-type Microsoft.KeyVault/vaults/secrets -n "$kv/receipt-key" -o none 2>/dev/null; then
+            echo "secrets exist"; exit 0
+          fi
+          r=$(openssl rand -hex 32); o=$(openssl rand -hex 32); b=$(openssl rand -hex 32)
+          echo "::add-mask::$r"; echo "::add-mask::$o"; echo "::add-mask::$b"
+          az deployment group create -g "$rg" -f infra/bicep/secrets.bicep -o none \
+            -p keyVaultName="$kv" receiptKey="$r" otpKey="$o" blindIndexKey="$b"
+
+  images:
+    name: Image ${{ matrix.service }}
+    needs: base
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    strategy:
+      matrix:
+        service: [api, worker, vault, pseudonymizer, intake-web, staff-web]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: az acr login -n "${{ needs.base.outputs.registry }}"
+      - name: Build and push
+        run: |
+          dir=services/${{ matrix.service }}; [ -d "$dir" ] || dir=apps/${{ matrix.service }}
+          image="${{ needs.base.outputs.registry }}/casepal-${{ matrix.service }}:$IMAGE_TAG"
+          docker build -f "$dir/Dockerfile" -t "$image" \
+            --build-arg CASEPAL_API_URL=http://casepal-api \
+            --build-arg NEXT_PUBLIC_STAFF_AUTH=entra \
+            --build-arg NEXT_PUBLIC_ENTRA_CLIENT_ID="${{ vars.NEXT_PUBLIC_ENTRA_CLIENT_ID }}" \
+            --build-arg NEXT_PUBLIC_ENTRA_TENANT_ID="${{ vars.AZURE_TENANT_ID }}" \
+            --build-arg NEXT_PUBLIC_ENTRA_API_SCOPE="${{ vars.NEXT_PUBLIC_ENTRA_API_SCOPE }}" \
+            --label org.opencontainers.image.revision=$IMAGE_TAG .
+          docker push "$image"
+
+  apps:
+    name: Apps, roles, migrations, smoke test
+    needs: [base, images]
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      CASEPAL_PREFIX: ${{ vars.CASEPAL_PREFIX }}
+      POSTGRES_ADMIN_GROUP_ID: ${{ vars.POSTGRES_ADMIN_GROUP_ID }}
+      POSTGRES_ADMIN_GROUP_NAME: ${{ vars.POSTGRES_ADMIN_GROUP_NAME }}
+      DEPLOY_PRINCIPAL_ID: ${{ vars.DEPLOY_PRINCIPAL_ID }}
+      ENTRA_API_AUDIENCE: ${{ vars.ENTRA_API_AUDIENCE }}
+      ENTRA_VAULT_AUDIENCE: ${{ vars.ENTRA_VAULT_AUDIENCE }}
+      ENTRA_PSEUDONYMIZER_AUDIENCE: ${{ vars.ENTRA_PSEUDONYMIZER_AUDIENCE }}
+      ENTRA_VAULT_APP_ID: ${{ vars.ENTRA_VAULT_APP_ID }}
+      ENTRA_PSEUDONYMIZER_APP_ID: ${{ vars.ENTRA_PSEUDONYMIZER_APP_ID }}
+      EMAIL_DOMAIN: ${{ vars.EMAIL_DOMAIN }}
+      SMS_SENDER: ${{ vars.SMS_SENDER }}
+      STAFF_ALLOWED_IPS: ${{ vars.STAFF_ALLOWED_IPS }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy apps
+        run: |
+          az deployment group create -g "$RG" -n "casepal-$IMAGE_TAG" \
+            -f infra/bicep/main.bicep -p infra/bicep/env/$ENV_NAME.bicepparam -p deployApps=true -o none
+      - name: Database roles, then migrations (vault, app)
+        run: |
+          run_job() {
+            exec_name=$(az containerapp job start -g "$RG" -n "$1" --query name -o tsv)
+            for i in $(seq 1 90); do
+              status=$(az containerapp job execution show -g "$RG" -n "$1" --job-execution-name "$exec_name" --query properties.status -o tsv)
+              [ "$status" = "Succeeded" ] && return 0
+              [ "$status" = "Failed" ] && { echo "::error::$1 failed"; return 1; }
+              sleep 10
+            done
+            echo "::error::$1 timed out"; return 1
+          }
+          run_job casepal-db-roles
+          run_job casepal-migrate-vault
+          run_job casepal-migrate-app
+      - name: Approve Front Door private link connections
+        run: |
+          env_id=$(az deployment group show -g "$RG" -n "casepal-$IMAGE_TAG" --query properties.outputs.environmentId.value -o tsv)
+          for id in $(az network private-endpoint-connection list --id "$env_id" --query "[?properties.privateLinkServiceConnectionState.status=='Pending'].id" -o tsv); do
+            az network private-endpoint-connection approve --id "$id" --description "CasePal Front Door" -o none
+          done
+      - name: Service identities may call vault and pseudonymiser
+        run: infra/entra/assign-service-roles.sh "$ENV_NAME" "$RG"
+      - name: Smoke test
+        run: |
+          q() { az deployment group show -g "$RG" -n "casepal-$IMAGE_TAG" --query "properties.outputs.$1.value" -o tsv; }
+          intake=$(q intakeUrl); staff=$(q staffUrl); export=$(q exportUrl)
+          for i in $(seq 1 30); do curl -fsS -o /dev/null "$intake/i" && break; sleep 20; done
+          headers=$(curl -fsS -D - -o /dev/null "$intake/i")
+          echo "$headers" | grep -qi "content-security-policy: .*'nonce-" || { echo "::error::CSP nonce missing"; exit 1; }
+          echo "$headers" | grep -qi "x-frame-options: deny" || { echo "::error::security headers missing"; exit 1; }
+          curl -fsS -o /dev/null "$staff/login"
+          code=$(curl -s -o /dev/null -w "%{http_code}" "$export/packages")
+          [ "$code" = "401" ] || { echo "::error::export API without token answered $code"; exit 1; }
+          code=$(curl -s -o /dev/null -w "%{http_code}" "$staff/api/staff/cases")
+          [ "$code" = "401" ] || { echo "::error::staff API without token answered $code"; exit 1; }
+          echo "intake: $intake  staff: $staff  export: $export"
