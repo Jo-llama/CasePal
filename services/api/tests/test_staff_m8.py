@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -187,7 +188,8 @@ def test_stale_intakes_are_purged(
 ) -> None:
     assert services.retention is not None
     assert services.retention.run().purged == []
-    clock.advance(days=181)
+    # created_at is set by the database (wall clock); jump the test clock past it + 181 days
+    clock.current = datetime.now(UTC) + timedelta(days=181)
     assert services.retention.run().purged == [invite.case_id]
 
 

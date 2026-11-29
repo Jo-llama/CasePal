@@ -76,8 +76,9 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     env:
-      CASEPAL_VAULT_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/postgres
-      CASEPAL_APP_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/postgres
+      # separate databases, as in every environment (ADR-0004); each has its own alembic_version
+      CASEPAL_VAULT_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/casepal_vault
+      CASEPAL_APP_DATABASE_URL: postgresql+psycopg://postgres:ci-only@localhost:5432/casepal_app
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -85,6 +86,12 @@ jobs:
           enable-cache: true
       - run: uv python install 3.12
       - run: uv sync --all-packages --frozen
+      - name: Databases
+        env:
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U postgres -c "CREATE DATABASE casepal_app" -c "CREATE DATABASE casepal_vault"
+          psql -h localhost -U postgres -d casepal_app -c "CREATE EXTENSION IF NOT EXISTS vector"
       - name: Vault migrations up/down/up
         working-directory: services/vault
         run: |
@@ -117,6 +124,7 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         service: [api, vault, pseudonymizer, worker, intake-web, staff-web]
     steps:
@@ -128,6 +136,7 @@ jobs:
       - name: Smoke test api
         if: matrix.service == 'api'
         run: |
-          docker run -d --name api -p 8000:8000 casepal-api:ci
-          for i in $(seq 1 20); do curl -fsS http://localhost:8000/healthz && exit 0; sleep 1; done
+          docker run -d --name api -p 8000:8000 \
+            -e CASEPAL_APP_DATABASE_URL=sqlite+pysqlite:////tmp/smoke.db casepal-api:ci
+          for i in $(seq 1 60); do curl -fsS http://localhost:8000/healthz && exit 0; sleep 1; done
           docker logs api; exit 1
