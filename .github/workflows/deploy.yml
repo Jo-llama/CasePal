@@ -1,7 +1,8 @@
 name: deploy
 
 # Deployment pipeline (ADR-0023). OIDC federation to Azure — no secrets in GitHub.
-# dev: every push to main. staging / prod: manual, with the GitHub environment's approval rule.
+# dev: every push to main once the repository variable DEPLOY_ENABLED is "true" (set it after the
+# runbook's prerequisites, docs/deployment.md). staging / prod: manual, with approval.
 # Per-environment variables (GitHub → Settings → Environments → <env>):
 #   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP,
 #   CASEPAL_PREFIX, POSTGRES_ADMIN_GROUP_ID, POSTGRES_ADMIN_GROUP_NAME, DEPLOY_PRINCIPAL_ID,
@@ -35,6 +36,8 @@ env:
 jobs:
   base:
     name: Infrastructure (without apps)
+    # pushes deploy only when Azure is set up; manual runs always proceed
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment || 'dev' }}
     outputs:

@@ -49,6 +49,9 @@ In *Settings → Environments → prod*:
   - optionally `STAFF_ALLOWED_IPS` (comma-separated CIDRs) to restrict the staff panel and the
     export API to the firm's network.
 
+Pushes to `main` deploy to dev only after you set the **repository** variable
+`DEPLOY_ENABLED=true`. Set it once dev deploys successfully by hand; manual runs always work.
+
 ## 3. First deployment
 
 Run *Actions → deploy → Run workflow → prod*. The workflow:
