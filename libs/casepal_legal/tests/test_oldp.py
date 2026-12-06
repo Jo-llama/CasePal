@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from fakes import OLDP, FakeSources, oldp_detail, oldp_item
 
 from casepal_legal.adapters.base import ParseError
-from casepal_legal.adapters.oldp import OldpAdapter, parse_oldp_case
+from casepal_legal.adapters.oldp import PAGE_SIZE, OldpAdapter, parse_oldp_case
 from casepal_legal.config import OldpConfig
 from casepal_legal.http import PoliteClient
 from casepal_legal.model import Kind, SourceId
@@ -119,6 +119,30 @@ async def test_watermark_never_moves_back(
     docs = [d async for d in adapter.documents(since="2025-03-05T00:00:00Z")]
     assert docs == []
     assert adapter.watermark == "2025-03-05T00:00:00Z"
+
+
+def test_a_full_listing_fits_the_daily_budget() -> None:
+    # Every run lists all cases since date_from (about 26,000 labour-court cases in 2026-12):
+    # large pages keep that near 50 requests, which the API serves (checked up to 1000).
+    assert PAGE_SIZE >= 500
+
+
+async def test_watermark_is_capped_at_the_crawl_start(
+    fake: FakeSources, client: PoliteClient, oldp_config: OldpConfig
+) -> None:
+    # A case updated while the crawl runs may sit on a page that was already read; a watermark
+    # taken from a later page must not hide it, so it never passes the start (minus skew).
+    items = [
+        oldp_item(1, "2025-03-05T11:59:00Z", decided="2025-02-18"),
+        oldp_item(2, "2025-03-05T11:30:00Z", decided="2025-02-10"),
+    ]
+    fake.oldp_pages = [items]
+    fake.oldp_details = {str(i["id"]): oldp_detail(i) for i in items}
+    started = datetime(2025, 3, 5, 12, 0, tzinfo=UTC)
+    adapter = OldpAdapter(client, oldp_config, now=lambda: started)
+    docs = [d async for d in adapter.documents(since="2025-03-01T00:00:00Z")]
+    assert [d.key for d in docs] == ["oldp:1", "oldp:2"]
+    assert adapter.watermark == "2025-03-05T11:50:00Z"
 
 
 def test_base_url_is_configurable() -> None:

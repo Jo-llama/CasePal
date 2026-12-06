@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import AsyncIterator, Mapping
-from datetime import date
+from collections.abc import AsyncIterator, Callable, Mapping
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
@@ -34,8 +34,13 @@ from casepal_legal.text import html_to_text, windows
 _log = get_logger("legal.oldp")
 
 LICENCE = "ODbL-1.0 (Datenbank Open Legal Data); Entscheidungen: amtliche Werke (§ 5 UrhG)"
-PAGE_SIZE = 50
+# Every run lists all cases since date_from (the list is not in update order), so pages are
+# large: about 26,000 labour-court cases since 2010 are some 50 requests (checked 2026-12-06).
+PAGE_SIZE = 500
 DETAIL_MAX_AGE = 7 * 24 * 3600
+# The watermark never passes the crawl start minus this margin: a case updated while the crawl
+# runs (on a page already read) or under clock skew is picked up again by the next run.
+WATERMARK_SKEW = timedelta(minutes=10)
 _H2 = re.compile(r"<h2[^>]*>(.*?)</h2>", re.IGNORECASE | re.DOTALL)
 
 
@@ -116,9 +121,16 @@ def parse_oldp_case(data: Mapping[str, Any], attribution: str) -> LegalDocument:
 class OldpAdapter:
     source = SourceId.OLDP
 
-    def __init__(self, client: PoliteClient, config: OldpConfig) -> None:
+    def __init__(
+        self,
+        client: PoliteClient,
+        config: OldpConfig,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._client = client
         self._config = config
+        self._now = now
         self._base = config.base_url.rstrip("/")
         self._watermark: str | None = None
         self._failures = 0
@@ -160,6 +172,7 @@ class OldpAdapter:
         cap = min(limit, self._config.max_documents) if limit else self._config.max_documents
         self._complete = True
         self._watermark = since  # never moves back, even if the newest-updated case disappears
+        ceiling = (self._now() - WATERMARK_SKEW).strftime("%Y-%m-%dT%H:%M:%SZ")
         yielded = 0
         page = 1
         while True:
@@ -181,8 +194,9 @@ class OldpAdapter:
                 if not isinstance(item, dict):
                     continue
                 updated = str(item.get("updated_date") or "")
-                if updated and (self._watermark is None or updated > self._watermark):
-                    self._watermark = updated
+                mark = min(updated, ceiling) if updated else ""
+                if mark and (self._watermark is None or mark > self._watermark):
+                    self._watermark = mark
                 if since and updated and updated <= since:
                     continue  # unchanged since the last run; the list is not in update order
                 if not self._wanted(item):

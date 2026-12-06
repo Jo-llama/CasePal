@@ -4,22 +4,24 @@ They fail when a source changes a field the adapters rely on — NeuRIS is a tes
 explicitly warns that its shape may change. Few requests, well under every rate limit; responses
 are parsed but not stored.
 
-A source that cannot be reached at all (connection failures after every retry) skips its check
-instead of failing it: GII regularly refuses connections from GitHub-hosted runners, which says
-nothing about its contract. HTTP errors and changed fields still fail.
+GII alone is skipped when it cannot be reached at all (connection failures after every retry):
+it regularly drops connections from GitHub-hosted runners, which says nothing about its
+contract. For NeuRIS and Open Legal Data, and for HTTP errors and changed fields everywhere, an
+unreachable source still fails: a moved host or a broken certificate must show.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
 from datetime import date
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
 
 from casepal_legal.adapters.gii import parse_gii, parse_toc, unzip_single_xml
 from casepal_legal.adapters.neuris import NeurisAdapter, parse_neuris_decision
-from casepal_legal.adapters.oldp import parse_oldp_case
+from casepal_legal.adapters.oldp import PAGE_SIZE, parse_oldp_case
 from casepal_legal.config import GiiLaw, NeurisConfig
 from casepal_legal.http import CachedResponse, PoliteClient, SourceUnavailable
 from casepal_legal.model import build_chunks
@@ -31,8 +33,11 @@ NEURIS = "https://testphase.rechtsinformationen.bund.de/v1"
 OLDP = "https://de.openlegaldata.io/api"
 
 
+_SKIP_WHEN_UNREACHABLE = frozenset({urlparse(GII).hostname})
+
+
 class _LiveClient(PoliteClient):
-    """Skips the check when the source is unreachable; every other failure still counts."""
+    """Skips the GII check when GII is unreachable; every other failure still counts."""
 
     async def get(
         self, url: str, *, params: Mapping[str, str | int] | None = None, max_age: float = 0
@@ -40,8 +45,9 @@ class _LiveClient(PoliteClient):
         try:
             return await super().get(url, params=params, max_age=max_age)
         except SourceUnavailable as exc:
-            if exc.reason == "transport_error":
-                pytest.skip(f"source unreachable: {urlparse(url).hostname}")
+            host = urlparse(url).hostname
+            if exc.reason == "transport_error" and host in _SKIP_WHEN_UNREACHABLE:
+                pytest.skip(f"source unreachable: {host}")
             raise
 
 
@@ -92,22 +98,26 @@ async def test_neuris_search_detail_and_eli(live: PoliteClient) -> None:
 
 
 async def test_oldp_list_and_detail(live: PoliteClient) -> None:
-    listing = (
-        await live.get(
-            f"{OLDP}/cases/",
-            params={
-                "court__jurisdiction": "Arbeitsgerichtsbarkeit",
-                "date_after": "2020-01-01",
-                "page_size": 3,
-            },
-        )
-    ).json()
-    assert isinstance(listing, dict)
+    async def cases(date_after: str, page_size: int) -> dict[str, Any]:
+        params: dict[str, str | int] = {
+            "court__jurisdiction": "Arbeitsgerichtsbarkeit",
+            "date_after": date_after,
+            "page_size": page_size,
+        }
+        listing = (await live.get(f"{OLDP}/cases/", params=params)).json()
+        assert isinstance(listing, dict)
+        return listing
+
+    # The adapter's crawl rests on two things the API must honour: the date_after filter (a
+    # newest-first list would pass a mere date check, so the count must drop to zero) and
+    # large pages. It relies on no order of updated_date.
+    assert (await cases("2999-01-01", 1))["count"] == 0
+    listing = await cases("2020-01-01", PAGE_SIZE)
     assert {"count", "next", "results"} <= set(listing)
     results = listing["results"]
-    # The adapter bounds its crawl with date_after; it relies on no order of updated_date.
-    assert results
-    assert all(r["date"] >= "2020-01-01" for r in results)
+    assert listing["count"] > PAGE_SIZE
+    assert len(results) == PAGE_SIZE
+    assert all(r.get("date") and r["date"] >= "2020-01-01" for r in results)
     for field in ("id", "court", "file_number", "date", "updated_date", "type", "ecli"):
         assert field in results[0], field
     assert results[0]["court"]["jurisdiction"] == "Arbeitsgerichtsbarkeit"

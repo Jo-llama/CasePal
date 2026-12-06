@@ -23,6 +23,8 @@ param searchEndpoint string
 param acsEndpoint string
 param acsEmailSender string
 param acsSmsSender string = ''
+@description('true once oldp-token.bicep has put the Open Legal Data token into Key Vault.')
+param oldpTokenInKeyVault bool = false
 @description('Entra app registrations (docs/deployment.md): audiences of the API, vault, pseudonymiser.')
 param apiAudience string
 param vaultAudience string
@@ -90,6 +92,11 @@ var apiSecrets = [
   kvSecret(keyVaultUri, 'otp-key', 'CASEPAL_OTP_KEY')
 ]
 var apiSecretEnv = [for s in apiSecrets: { name: s.envName, secretRef: s.name }]
+// Only the worker ingests legal sources. Without the token Open Legal Data allows 100 requests
+// a day, too few for a nightly listing, so the run ends as source_unavailable.
+var workerSecrets = concat(apiSecrets, oldpTokenInKeyVault
+  ? [kvSecret(keyVaultUri, 'oldp-api-token', 'CASEPAL_OLDP_API_TOKEN')]
+  : [])
 // the worker runs the api code: same caller name, same endpoint allowlist in vault/pseudonymiser
 var apiCallers = 'api=${identities.api.principalId},api=${identities.worker.principalId}'
 
@@ -125,7 +132,7 @@ module worker 'containerapp.bicep' = {
     identityId: identities.worker.id
     identityClientId: identities.worker.clientId
     env: workerEnv
-    keyVaultSecrets: apiSecrets
+    keyVaultSecrets: workerSecrets
     minReplicas: 1
     maxReplicas: 3
     cpu: '1.0'
