@@ -1,0 +1,48 @@
+// CasePal sandbox for running Claude Code without permission prompts (README.md here).
+{
+  "name": "CasePal sandbox",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "args": { "TZ": "Europe/Berlin" }
+  },
+  // NET_ADMIN/NET_RAW only for the firewall script; the node user cannot use them.
+  "runArgs": ["--cap-add=NET_ADMIN", "--cap-add=NET_RAW"],
+  "remoteUser": "node",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=delegated",
+  "workspaceFolder": "/workspace",
+  "mounts": [
+    // The local stack's secrets (.env) are hidden behind an empty file, read-only.
+    "source=${localWorkspaceFolder}/.devcontainer/no-secrets.env,target=/workspace/.env,type=bind,readonly",
+    // Own volumes, so the container never touches the WSL .venv or Claude config.
+    "source=casepal-claude-${devcontainerId},target=/home/node/.claude,type=volume",
+    "source=casepal-venv-${devcontainerId},target=/home/node/.venv-casepal,type=volume",
+    "source=casepal-cache-${devcontainerId},target=/home/node/.cache,type=volume",
+    // node_modules of the pnpm workspace: the WSL ones stay untouched. A new package under
+    // apps/ or packages/ needs a line here too.
+    "source=casepal-nm-root-${devcontainerId},target=/workspace/node_modules,type=volume",
+    "source=casepal-nm-intake-${devcontainerId},target=/workspace/apps/intake-web/node_modules,type=volume",
+    "source=casepal-nm-staff-${devcontainerId},target=/workspace/apps/staff-web/node_modules,type=volume"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/node/.claude",
+    "UV_PROJECT_ENVIRONMENT": "/home/node/.venv-casepal",
+    "UV_PYTHON_PREFERENCE": "only-managed",
+    "UV_LINK_MODE": "copy",
+    "npm_config_store_dir": "/home/node/.cache/pnpm-store"
+  },
+  // Firewall first, then installs: dependencies come through the allowlist too.
+  "postStartCommand": "sudo /usr/local/bin/init-volumes.sh && sudo /usr/local/bin/init-firewall.sh && uv sync --all-packages --frozen && pnpm install --frozen-lockfile",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "dbaeumer.vscode-eslint"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/home/node/.venv-casepal/bin/python"
+      }
+    }
+  }
+}

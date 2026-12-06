@@ -113,13 +113,13 @@ jobs:
       - run: az bicep install
       - name: Build and lint
         run: |
-          for f in infra/bicep/main.bicep infra/bicep/secrets.bicep; do
+          for f in infra/bicep/main.bicep infra/bicep/secrets.bicep infra/bicep/oldp-token.bicep; do
             az bicep build --file "$f" --stdout > /dev/null
             az bicep lint --file "$f"
           done
           for p in infra/bicep/env/*.bicepparam; do az bicep build-params --file "$p" --stdout > /dev/null; done
-      - name: Entra scripts parse
-        run: for f in infra/entra/*.sh; do bash -n "$f"; done
+      - name: Shell scripts parse
+        run: for f in infra/entra/*.sh .devcontainer/*.sh; do bash -n "$f"; done
 
   docker:
     runs-on: ubuntu-latest
