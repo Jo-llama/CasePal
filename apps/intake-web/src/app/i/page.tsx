@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { errorMessage, t } from "@/i18n";
 import { ApiError, intakeApi } from "@/lib/api";
@@ -18,11 +18,16 @@ export default function EntryPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const fragmentRead = useRef(false);
+
   useEffect(() => {
     // Read the token from the fragment once, then remove it from the address bar and history.
+    // The ref guard keeps a second effect run (React Strict Mode in dev) from reading the
+    // already-cleared fragment and discarding the token.
+    if (fragmentRead.current) return;
+    fragmentRead.current = true;
     const parsed = parseFragment(window.location.hash);
     window.history.replaceState(null, "", "/i");
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL
     setToken(parsed);
     setStep(parsed ? "request" : "no_token");
   }, []);
