@@ -142,10 +142,21 @@ def blocks(report: Mapping[str, Any], view: str) -> Iterator[tuple[str, str]]:
         yield "item", n
 
     yield "h1", "6. Quellen"
+    stichtag = report.get("stichtag")  # absent in reports from before the Fassung check
+    if stichtag:
+        when = stichtag["date"] or "nicht erfasst"
+        yield (
+            "small",
+            (
+                f"Gesetze in der aktuellen Fassung. Stichtag ({stichtag['label']}): {when}. "
+                "Markierte Gesetze wurden kurz vor oder nach dem Stichtag geändert (siehe Lücken)."
+            ),
+        )
     for s in report["quellen"]:
         date_text = s.get("version_date") and f"Stand {s['version_date']}"
         date_text = date_text or (s.get("decision_date") and f"vom {s['decision_date']}") or ""
-        yield "item", f"{s['citation']} – {s['title']} ({date_text})"
+        check = " – Fassung zum Stichtag prüfen" if s.get("fassung") else ""
+        yield "item", f"{s['citation']} – {s['title']} ({date_text}){check}"
         yield "small", s["url"]
         if s.get("attribution"):
             yield "small", s["attribution"]

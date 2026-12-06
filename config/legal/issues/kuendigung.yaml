@@ -8,6 +8,11 @@
 # query is public search text for further norms and decisions (never case text).
 
 template: kuendigung
+# The date whose law applies. The index holds only the current version of each law; code flags
+# every cited law amended after, or less than 24 months before, this date (ADR-0021).
+stichtag:
+  fact: zugang_datum
+  label: Zugang der Kündigung
 issues:
   - key: klagefrist
     title: Klagefrist und Klageantrag

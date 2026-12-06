@@ -86,6 +86,9 @@ def _months_between(earlier: date, later: date) -> float:
 class IssueCatalogue:
     template: str
     issues: tuple[Issue, ...]
+    # The fact whose date decides which version of a law applies (e.g. Zugang der Kündigung).
+    stichtag_fact: str | None = None
+    stichtag_label: str = ""
     _receipts: ReceiptKey | None = field(default=None, repr=False)
 
     @classmethod
@@ -116,7 +119,21 @@ class IssueCatalogue:
         keys = [i.key for i in issues]
         if len(set(keys)) != len(keys):
             raise ValueError("duplicate issue keys")
-        return cls(template=str(raw["template"]), issues=tuple(issues), _receipts=receipts)
+        stichtag = raw.get("stichtag") or {}
+        return cls(
+            template=str(raw["template"]),
+            issues=tuple(issues),
+            stichtag_fact=str(stichtag["fact"]) if stichtag.get("fact") else None,
+            stichtag_label=str(stichtag.get("label") or ""),
+            _receipts=receipts,
+        )
+
+    def stichtag(self, facts: Mapping[str, Sequence[str]]) -> date | None:
+        """The Stichtag from the recorded facts; None if not configured, recorded or readable."""
+        if self.stichtag_fact is None:
+            return None
+        found = [d for v in facts.get(self.stichtag_fact, ()) for d in parse_dates(v)]
+        return found[0] if found else None
 
     def get(self, key: str) -> Issue | None:
         return next((i for i in self.issues if i.key == key), None)

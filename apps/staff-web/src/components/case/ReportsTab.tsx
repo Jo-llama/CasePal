@@ -29,7 +29,15 @@ type Report = {
   luecken: { kind: string; text: string }[];
   risiken: { text: string; basis: string }[];
   nicht_abgedeckt: string[];
-  quellen: { citation: string; title: string; url: string; version_date: string | null; attribution: string | null }[];
+  quellen: {
+    citation: string;
+    title: string;
+    url: string;
+    version_date: string | null;
+    attribution: string | null;
+    fassung?: string | null; // set when the version may differ on the Stichtag
+  }[];
+  stichtag?: { label: string; date: string | null } | null; // absent in older reports
 };
 type ExportRow = { id: string; report_id: string; status: string; created_at: string; expires_at: string };
 
@@ -176,6 +184,11 @@ export function ReportsTab({ caseId, lawyer }: { caseId: string; lawyer: boolean
             ))}
           </ul>
           <h3>Quellen</h3>
+          {r.stichtag ? (
+            <p className="note">
+              Gesetze in der aktuellen Fassung. Stichtag ({r.stichtag.label}): {r.stichtag.date ?? "nicht erfasst"}.
+            </p>
+          ) : null}
           <ul className="note">
             {r.quellen.map((q) => (
               <li key={q.citation}>
@@ -184,6 +197,7 @@ export function ReportsTab({ caseId, lawyer }: { caseId: string; lawyer: boolean
                 </a>{" "}
                 – {q.title}
                 {q.version_date ? ` (Stand ${q.version_date})` : ""}
+                {q.fassung ? <strong> – Fassung zum Stichtag prüfen</strong> : null}
                 {q.attribution ? ` · ${q.attribution}` : ""}
               </li>
             ))}
