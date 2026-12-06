@@ -78,18 +78,20 @@ export default function IntakeChatPage() {
 
   /** Streams an agent answer into the chat (chat turn or document cross-check). */
   async function runStream(path: string, body: unknown) {
-    let agentIndex = -1;
+    // Updaters must stay pure: React Strict Mode calls them twice in dev, so the "agent message
+    // started" flag lives outside them and each updater only derives from its argument.
+    let started = false;
     await streamIntake(path, body, (event: IntakeEvent) => {
       if (event.type === "delta") {
-        setMessages((m) => {
-          const next = [...m];
-          if (agentIndex === -1) {
-            agentIndex = next.length;
-            next.push({ sender: "agent", text: "", blocked: false });
-          }
-          next[agentIndex] = { ...next[agentIndex], text: next[agentIndex].text + event.text };
-          return next;
-        });
+        if (!started) {
+          started = true;
+          setMessages((m) => [...m, { sender: "agent", text: event.text, blocked: false }]);
+        } else {
+          setMessages((m) => {
+            const last = m.length - 1;
+            return [...m.slice(0, last), { ...m[last], text: m[last].text + event.text }];
+          });
+        }
       } else if (event.type === "blocked") {
         setMessages((m) => {
           const next = [...m];
