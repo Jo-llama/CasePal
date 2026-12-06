@@ -18,7 +18,9 @@
     "source=casepal-venv-${devcontainerId},target=/home/node/.venv-casepal,type=volume",
     "source=casepal-cache-${devcontainerId},target=/home/node/.cache,type=volume",
     // node_modules of the pnpm workspace: the WSL ones stay untouched. A new package under
-    // apps/ or packages/ needs a line here too.
+    // apps/ or packages/ needs a line here too. pnpm keeps its store in the root volume
+    // (node_modules/.pnpm-store), on the same filesystem as node_modules/.pnpm, so packages
+    // are hard-linked, not copied; a store in another volume would double the disk use.
     "source=casepal-nm-root-${devcontainerId},target=/workspace/node_modules,type=volume",
     "source=casepal-nm-intake-${devcontainerId},target=/workspace/apps/intake-web/node_modules,type=volume",
     "source=casepal-nm-staff-${devcontainerId},target=/workspace/apps/staff-web/node_modules,type=volume"
@@ -27,8 +29,7 @@
     "CLAUDE_CONFIG_DIR": "/home/node/.claude",
     "UV_PROJECT_ENVIRONMENT": "/home/node/.venv-casepal",
     "UV_PYTHON_PREFERENCE": "only-managed",
-    "UV_LINK_MODE": "copy",
-    "npm_config_store_dir": "/home/node/.cache/pnpm-store"
+    "UV_LINK_MODE": "copy"
   },
   // Firewall first, then installs: dependencies come through the allowlist too.
   "postStartCommand": "sudo /usr/local/bin/init-volumes.sh && sudo /usr/local/bin/init-firewall.sh && uv sync --all-packages --frozen && pnpm install --frozen-lockfile",
