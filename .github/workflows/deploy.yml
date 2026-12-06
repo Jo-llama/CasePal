@@ -8,7 +8,7 @@ name: deploy
 #   CASEPAL_PREFIX, POSTGRES_ADMIN_GROUP_ID, POSTGRES_ADMIN_GROUP_NAME, DEPLOY_PRINCIPAL_ID,
 #   ENTRA_API_AUDIENCE, ENTRA_VAULT_AUDIENCE, ENTRA_PSEUDONYMIZER_AUDIENCE, ENTRA_VAULT_APP_ID,
 #   ENTRA_PSEUDONYMIZER_APP_ID, NEXT_PUBLIC_ENTRA_CLIENT_ID, NEXT_PUBLIC_ENTRA_API_SCOPE,
-#   EMAIL_DOMAIN, SMS_SENDER, STAFF_ALLOWED_IPS (prod)
+#   EMAIL_DOMAIN, SMS_SENDER, STAFF_ALLOWED_IPS (prod), OLDP_TOKEN_IN_KEYVAULT (after the token)
 
 on:
   push:
@@ -55,10 +55,11 @@ jobs:
       ENTRA_PSEUDONYMIZER_APP_ID: ${{ vars.ENTRA_PSEUDONYMIZER_APP_ID }}
       EMAIL_DOMAIN: ${{ vars.EMAIL_DOMAIN }}
       SMS_SENDER: ${{ vars.SMS_SENDER }}
+      OLDP_TOKEN_IN_KEYVAULT: ${{ vars.OLDP_TOKEN_IN_KEYVAULT }}
       STAFF_ALLOWED_IPS: ${{ vars.STAFF_ALLOWED_IPS }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
+      - uses: actions/checkout@v5
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -99,8 +100,8 @@ jobs:
       matrix:
         service: [api, worker, vault, pseudonymizer, intake-web, staff-web]
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
+      - uses: actions/checkout@v5
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -136,11 +137,12 @@ jobs:
       ENTRA_PSEUDONYMIZER_APP_ID: ${{ vars.ENTRA_PSEUDONYMIZER_APP_ID }}
       EMAIL_DOMAIN: ${{ vars.EMAIL_DOMAIN }}
       SMS_SENDER: ${{ vars.SMS_SENDER }}
+      OLDP_TOKEN_IN_KEYVAULT: ${{ vars.OLDP_TOKEN_IN_KEYVAULT }}
       STAFF_ALLOWED_IPS: ${{ vars.STAFF_ALLOWED_IPS }}
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
+      - uses: actions/checkout@v5
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}

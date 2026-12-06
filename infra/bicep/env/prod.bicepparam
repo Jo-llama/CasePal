@@ -17,3 +17,4 @@ param emailDomain = readEnvironmentVariable('EMAIL_DOMAIN', '') // the firm's ve
 param smsSender = readEnvironmentVariable('SMS_SENDER', '')
 param staffAllowedIps = map(filter(split(readEnvironmentVariable('STAFF_ALLOWED_IPS', ''), ','), ip => !empty(trim(ip))), ip => trim(ip))
 param postgresHighAvailability = true
+param oldpTokenInKeyVault = readEnvironmentVariable('OLDP_TOKEN_IN_KEYVAULT', 'false') == 'true' // after oldp-token.bicep

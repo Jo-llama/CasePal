@@ -84,6 +84,17 @@ Run *Actions → deploy → Run workflow → prod*. The workflow:
   `az storage container immutability-policy lock …`
 - Add custom domains for intake and staff in Front Door, with managed certificates. Then update
   the SPA redirect URI (re-run the Entra script with the new host).
+- **Open Legal Data token** (before the first legal ingestion). Without it Open Legal Data
+  allows 100 requests a day, too few for the nightly listing, and the run ends as
+  `source_unavailable`. Request a token from Open Legal Data, then, per environment:
+  1. Put it into Key Vault through the control plane (the vault's data plane is private). The
+     template asks for the token, so it never appears on the command line or in the shell history:
+     `az deployment group create -g <resource group> -f infra/bicep/oldp-token.bicep -p keyVaultName=<key vault>`
+  2. Set the GitHub environment variable `OLDP_TOKEN_IN_KEYVAULT=true` and run the deploy
+     workflow. The worker then gets `CASEPAL_OLDP_API_TOKEN` from Key Vault. Set the variable
+     only after step 1: a revision that references a missing secret does not start.
+
+  To rotate the token, repeat step 1 and restart the worker's revision.
 - The legal ingestion runs nightly in the worker. Check the first run in the worker's console
   (`python -m casepal_legal stats`). The Azure AI Search index `casepal-legal` is created on the
   first run.

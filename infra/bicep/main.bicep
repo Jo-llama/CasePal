@@ -33,6 +33,8 @@ param chatModel string = 'gpt-4.1'
 param chatModelVersion string = '2025-04-14'
 @description('false on the first run: everything except the apps (images are pushed afterwards).')
 param deployApps bool = true
+@description('true once oldp-token.bicep has put the Open Legal Data token into Key Vault.')
+param oldpTokenInKeyVault bool = false
 
 var name = '${prefix}-${envName}'
 var tags = { workload: 'casepal', environment: envName, 'data-classification': 'confidential' }
@@ -177,6 +179,7 @@ module apps 'modules/apps.bicep' = if (deployApps) {
     vaultAppId: vaultAppId
     pseudonymizerAppId: pseudonymizerAppId
     apiMinReplicas: envName == 'prod' ? 2 : 1
+    oldpTokenInKeyVault: oldpTokenInKeyVault
     tags: tags
   }
 }
