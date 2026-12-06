@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from casepal_legal.model import LegalDocument, SourceId
 
@@ -37,3 +37,18 @@ class Adapter(Protocol):
     def failures(self) -> int:
         """Documents skipped because they could not be parsed."""
         ...
+
+
+@runtime_checkable
+class Resumable(Protocol):
+    """A source whose capped runs go on where they stopped instead of starting over.
+
+    The ingestor stores ``resume_cursor`` after a run that stopped at the cap and hands it back
+    through ``resume_from`` before the next one; the watermark advances only when a run of the
+    series completes.
+    """
+
+    @property
+    def resume_cursor(self) -> str | None: ...
+
+    def resume_from(self, cursor: str | None) -> None: ...

@@ -184,6 +184,7 @@ class FakeSources:
     neuris_search: Callable[[httpx.Request], dict[str, Any]] | None = None
     oldp_pages: list[list[dict[str, Any]]] = field(default_factory=list)
     oldp_details: dict[str, dict[str, Any]] = field(default_factory=dict)
+    oldp_raw_details: dict[str, bytes] = field(default_factory=dict)  # e.g. a truncated body
     fail_with: int | None = None  # every request answers with this status
     requests: list[httpx.Request] = field(default_factory=list)
 
@@ -219,18 +220,27 @@ class FakeSources:
         if url.startswith(OLDP):
             if path == "/api/cases/":
                 page = int(request.url.params.get("page", "1"))
-                results = self.oldp_pages[page - 1] if page <= len(self.oldp_pages) else []
-                more = page < len(self.oldp_pages)
+                # Like the API: date_before (inclusive) filters, keeping the page layout.
+                before = request.url.params.get("date_before")
+                pages = [
+                    [i for i in p if before is None or str(i["date"]) <= before]
+                    for p in self.oldp_pages
+                ]
+                pages = [p for p in pages if p]
+                results = pages[page - 1] if page <= len(pages) else []
+                more = page < len(pages)
                 return httpx.Response(
                     200,
                     json={
-                        "count": sum(len(p) for p in self.oldp_pages),
+                        "count": sum(len(p) for p in pages),
                         "next": f"{OLDP}/cases/?page={page + 1}" if more else None,
                         "previous": None,
                         "results": results,
                     },
                 )
             case_id = path.strip("/").split("/")[-1]
+            if case_id in self.oldp_raw_details:
+                return httpx.Response(200, content=self.oldp_raw_details[case_id])
             if case_id in self.oldp_details:
                 return httpx.Response(200, json=self.oldp_details[case_id])
             return httpx.Response(404)

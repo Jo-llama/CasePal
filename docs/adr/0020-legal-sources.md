@@ -16,7 +16,13 @@ Status: accepted (2026-11-24)
     and the `updated_date` filters (found 2026-12-06), so the watermark filters each item and
     never ends the crawl early. Pages of 500 keep the full listing near 50 requests, and the
     watermark never passes the crawl start (minus 10 minutes), so updates made during a crawl
-    are picked up by the next one. Sections come from
+    are picked up by the next one. A run that stops at `max_documents` stores a resume cursor
+    (`legal.source_state.resume`: the decision date to go on from, with `date_before`) and the
+    next run goes on from there; the cursor relies on the decision-date order, which every run
+    checks, and is dropped (start over) when the order breaks. A case whose detail fails for a
+    passing reason (truncated body, odd status) holds the watermark just below its update; a
+    removed (404) or empty case does not. A cached detail counts only if it was fetched after the
+    case's `updated_date`. Sections come from
     the `<h2>` headings. **ODbL: every chunk carries the attribution text**, and reports must
     show it (M7).
   - **EUR-Lex / Cellar**: stub. It reports `not_available`, and the report lists EU law as
