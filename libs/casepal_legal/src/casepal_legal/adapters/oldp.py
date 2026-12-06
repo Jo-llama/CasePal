@@ -2,9 +2,12 @@
 
 Contract (OpenAPI 2.0 at ``/api/schema.json``, checked 2026-11-24):
 
-* ``GET /api/cases/?court__jurisdiction=&ordering=-updated_date&page=&page_size=`` →
+* ``GET /api/cases/?court__jurisdiction=&date_after=&page=&page_size=`` →
   ``{count, next, previous, results: [{id, slug, court: {name, jurisdiction, level_of_appeal},
   file_number, date, created_date, updated_date, type, ecli, source_url}]}``
+* The API ignores ``ordering`` and the ``updated_date`` filters (checked 2026-12-06): it lists by
+  decision date, newest first, so ``updated_date`` arrives unordered. The crawl is bounded by
+  ``date_after`` and every item is compared with the watermark; it never stops on an older one.
 * ``GET /api/cases/{id}/`` → the same plus ``content`` (Legal HTML, sections as ``<h2>``).
 * Auth: ``Authorization: Token <token>``; 429 with ``Retry-After`` when over budget.
 
@@ -156,6 +159,7 @@ class OldpAdapter:
     ) -> AsyncIterator[LegalDocument]:
         cap = min(limit, self._config.max_documents) if limit else self._config.max_documents
         self._complete = True
+        self._watermark = since  # never moves back, even if the newest-updated case disappears
         yielded = 0
         page = 1
         while True:
@@ -163,7 +167,7 @@ class OldpAdapter:
                 f"{self._base}/cases/",
                 params={
                     "court__jurisdiction": self._config.jurisdiction,
-                    "ordering": "-updated_date",
+                    "date_after": self._config.date_from.isoformat(),
                     "page": page,
                     "page_size": PAGE_SIZE,
                 },
@@ -177,10 +181,10 @@ class OldpAdapter:
                 if not isinstance(item, dict):
                     continue
                 updated = str(item.get("updated_date") or "")
-                if since and updated and updated <= since:
-                    return  # ordered by updated_date desc: everything after is older
                 if updated and (self._watermark is None or updated > self._watermark):
                     self._watermark = updated
+                if since and updated and updated <= since:
+                    continue  # unchanged since the last run; the list is not in update order
                 if not self._wanted(item):
                     continue
                 doc = await self._case(str(item.get("id")))

@@ -69,14 +69,15 @@ async def test_lists_newest_first_skips_federal_and_neuris_and_sends_token(
     listing = [r for r in fake.requests if r.url.path == "/api/cases/"]
     params = listing[0].url.params
     assert params["court__jurisdiction"] == "Arbeitsgerichtsbarkeit"
-    assert params["ordering"] == "-updated_date"
+    assert params["date_after"] == oldp_config.date_from.isoformat()
+    assert "ordering" not in params  # the API ignores it; see test_watermark_does_not_assume_order
     assert [r.url.params["page"] for r in listing] == ["1", "2"]
     assert all(r.headers["Authorization"] == "Token test-token" for r in fake.requests)
     detail_paths = [r.url.path for r in fake.requests if r.url.path != "/api/cases/"]
     assert detail_paths == ["/api/cases/3/", "/api/cases/1/"]  # skipped items are not fetched
 
 
-async def test_stops_at_the_watermark(
+async def test_skips_cases_at_or_before_the_watermark(
     fake: FakeSources, client: PoliteClient, oldp_config: OldpConfig
 ) -> None:
     items = [oldp_item(3, "2025-03-03T00:00:00Z"), oldp_item(2, "2025-03-02T00:00:00Z")]
@@ -86,6 +87,38 @@ async def test_stops_at_the_watermark(
     docs = [d async for d in adapter.documents(since="2025-03-02T00:00:00Z")]
     assert [d.key for d in docs] == ["oldp:3"]
     assert adapter.complete
+
+
+async def test_watermark_does_not_assume_order(
+    fake: FakeSources, client: PoliteClient, oldp_config: OldpConfig
+) -> None:
+    # The live API ignores ``ordering`` and lists by decision date, newest first, so
+    # ``updated_date`` is unordered: an older update must not end the crawl early.
+    items = [
+        oldp_item(1, "2025-03-05T09:30:30Z", decided="2025-02-18"),
+        oldp_item(2, "2025-03-05T09:30:34Z", decided="2025-02-10"),
+        oldp_item(3, "2025-03-06T09:30:31Z", decided="2025-01-29"),
+        oldp_item(4, "2025-01-24T09:30:42Z", decided="2025-01-07"),
+    ]
+    fake.oldp_pages = [items[:2], items[2:]]
+    fake.oldp_details = {str(i["id"]): oldp_detail(i) for i in items}
+    adapter = OldpAdapter(client, oldp_config)
+    docs = [d async for d in adapter.documents(since="2025-03-05T09:30:32Z")]
+    assert [d.key for d in docs] == ["oldp:2", "oldp:3"]
+    assert adapter.watermark == "2025-03-06T09:30:31Z"
+    assert adapter.complete
+
+
+async def test_watermark_never_moves_back(
+    fake: FakeSources, client: PoliteClient, oldp_config: OldpConfig
+) -> None:
+    items = [oldp_item(1, "2025-03-01T00:00:00Z"), oldp_item(2, "2025-02-01T00:00:00Z")]
+    fake.oldp_pages = [items]
+    fake.oldp_details = {str(i["id"]): oldp_detail(i) for i in items}
+    adapter = OldpAdapter(client, oldp_config)
+    docs = [d async for d in adapter.documents(since="2025-03-05T00:00:00Z")]
+    assert docs == []
+    assert adapter.watermark == "2025-03-05T00:00:00Z"
 
 
 def test_base_url_is_configurable() -> None:

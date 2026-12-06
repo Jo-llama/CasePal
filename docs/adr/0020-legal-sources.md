@@ -11,8 +11,10 @@ Status: accepted (2026-11-24)
   - **NeuRIS** (test phase): BAG decisions since 2010 for configured queries; sections
     (Leitsatz, Tenor, Tatbestand, Gründe …) split into windows of ≤ 1,800 characters on sentence
     boundaries. The API's `view.next` link drops the filters, so we build page URLs ourselves.
-  - **Open Legal Data**: lower and state labour courts (`court__jurisdiction`), newest
-    `updated_date` first, federal courts and NeuRIS-sourced entries skipped. Sections come from
+  - **Open Legal Data**: lower and state labour courts (`court__jurisdiction`), bounded by
+    `date_after`, federal courts and NeuRIS-sourced entries skipped. The API ignores `ordering`
+    and the `updated_date` filters (found 2026-12-06), so the watermark filters each item and
+    never ends the crawl early. Sections come from
     the `<h2>` headings. **ODbL: every chunk carries the attribution text**, and reports must
     show it (M7).
   - **EUR-Lex / Cellar**: stub. It reports `not_available`, and the report lists EU law as

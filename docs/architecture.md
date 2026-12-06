@@ -103,7 +103,8 @@ is tested by making the replay detector report itself unavailable.
 
 - **Azure replay recording is hand-authored** (`services/pseudonymizer/recordings/`). It must be
   replaced by the first real nightly run (`azure_drift --update`) once Azure exists (M9). The
-  nightly workflow fails with "not configured" until then, on purpose.
+  nightly workflow is skipped until the Azure repository variables are set, so this gap stays
+  open until a run actually happens (a skipped run is not a pass).
 - **Service-to-service auth** uses per-caller bearer tokens locally; M9 replaces them with Entra
   tokens of managed identities. The endpoint allowlist per caller stays.
 - **Reveal authorisation** uses `StaticAccessPolicy`; M8 backs it with Entra app roles and case
