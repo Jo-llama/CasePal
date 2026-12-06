@@ -16,9 +16,11 @@ Licence: the database is under ODbL v1.0 — every chunk carries the attribution
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
@@ -135,6 +137,8 @@ class OldpAdapter:
         self._watermark: str | None = None
         self._failures = 0
         self._complete = True
+        self._resume: _Cursor | None = None
+        self._cursor: str | None = None
 
     @property
     def available(self) -> bool:
@@ -166,67 +170,169 @@ class OldpAdapter:
         except ValueError:
             return False
 
+    @property
+    def resume_cursor(self) -> str | None:
+        """Where a run that stopped at the cap goes on (None: complete, or start over)."""
+        return self._cursor
+
+    def resume_from(self, cursor: str | None) -> None:
+        """Go on from a stored cursor in the next run (None: from the newest decision)."""
+        self._resume = _Cursor.parse(cursor, self._now)
+        if cursor and self._resume is None:
+            _log.warning("legal.oldp.cursor_invalid", source="oldp", reason="unparseable")
+
     async def documents(
         self, *, since: str | None = None, limit: int | None = None
     ) -> AsyncIterator[LegalDocument]:
         cap = min(limit, self._config.max_documents) if limit else self._config.max_documents
+        resume, self._resume = self._resume, None
         self._complete = True
-        self._watermark = since  # never moves back, even if the newest-updated case disappears
-        ceiling = (self._now() - WATERMARK_SKEW).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self._cursor = None
+        self._failures = 0
+        # A series of capped runs counts as one crawl: the watermark stays below its start.
+        started = resume.started if resume else self._now()
+        ceiling = _stamp(started - WATERMARK_SKEW)
+        seen: str | None = None  # newest updated_date seen, capped at the ceiling
+        hold = resume.hold if resume else None  # oldest update that failed for a passing reason
+        before = resume.before if resume else None
+        ordered = True  # the cursor relies on the decision-date order; checked on every item
+        last_date: str | None = None
         yielded = 0
+        stop: str | None = None  # decision date of the first case left for the next run
         page = 1
-        while True:
-            response = await self._client.get(
-                f"{self._base}/cases/",
-                params={
-                    "court__jurisdiction": self._config.jurisdiction,
-                    "date_after": self._config.date_from.isoformat(),
-                    "page": page,
-                    "page_size": PAGE_SIZE,
-                },
-            )
+        while stop is None:
+            params: dict[str, str | int] = {
+                "court__jurisdiction": self._config.jurisdiction,
+                "date_after": self._config.date_from.isoformat(),
+                "page": page,
+                "page_size": PAGE_SIZE,
+            }
+            if before:
+                params["date_before"] = before
+            response = await self._client.get(f"{self._base}/cases/", params=params)
             raw = response.json() if response.status_code == 200 else {}
             data: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
             results = data.get("results")
             if not results:
-                return
+                break
             for item in results:
                 if not isinstance(item, dict):
                     continue
+                decided = str(item.get("date") or "")
+                if decided:
+                    if last_date is not None and decided > last_date:
+                        ordered = False
+                    last_date = decided
                 updated = str(item.get("updated_date") or "")
-                mark = min(updated, ceiling) if updated else ""
-                if mark and (self._watermark is None or mark > self._watermark):
-                    self._watermark = mark
+                if updated:
+                    mark = min(updated, ceiling)
+                    seen = mark if seen is None or mark > seen else seen
                 if since and updated and updated <= since:
                     continue  # unchanged since the last run; the list is not in update order
                 if not self._wanted(item):
                     continue
-                doc = await self._case(str(item.get("id")))
+                counted = decided != before  # the cursor's own date is read again, uncounted
+                if counted and yielded >= cap:
+                    self._complete = False
+                    stop = decided
+                    break
+                doc, retry = await self._case(str(item.get("id")), updated)
+                if retry and _parse_stamp(updated) and (hold is None or updated < hold):
+                    hold = updated
                 if doc is not None:
                     yield doc
-                    yielded += 1
-                    if yielded >= cap:
-                        self._complete = False
-                        return
-            if not data.get("next"):
-                return
+                    yielded += counted
+            if stop is None and not data.get("next"):
+                break
             page += 1
 
-    async def _case(self, case_id: str) -> LegalDocument | None:
+        if stop is not None:
+            # A date cursor would skip cases if the list were not in decision-date order.
+            self._cursor = _Cursor(stop, started, hold).dump() if ordered and stop else None
+            self._watermark = since
+            return
+        final: str | None = seen if seen is not None else since
+        held = _parse_stamp(hold) if hold else None
+        if held is not None and final is not None:
+            final = min(final, _stamp(held - timedelta(seconds=1)))  # retried by the next run
+        # never moves back, even if the newest-updated case disappears
+        self._watermark = max(final, since) if final and since else final or since
+
+    def _detail_max_age(self, updated: str) -> float:
+        """A cached detail counts only if it was fetched after the case's last update."""
+        when = _parse_stamp(updated)
+        if when is None:
+            return 0
+        fresh = (self._now() - when - WATERMARK_SKEW).total_seconds()
+        return max(0.0, min(float(DETAIL_MAX_AGE), fresh))
+
+    async def _case(self, case_id: str, updated: str) -> tuple[LegalDocument | None, bool]:
+        """The case, or None and whether a later run may succeed (truncated body, odd status).
+
+        A removed case (404) or one without usable content stays failed until OLDP changes it,
+        which moves its updated_date past the watermark anyway: those do not hold it back.
+        """
         if not case_id.isdigit():
             self._failures += 1
-            return None
-        response = await self._client.get(f"{self._base}/cases/{case_id}/", max_age=DETAIL_MAX_AGE)
+            return None, False
+        response = await self._client.get(
+            f"{self._base}/cases/{case_id}/", max_age=self._detail_max_age(updated)
+        )
         if response.status_code != 200:
             self._failures += 1
-            return None
+            return None, response.status_code != 404
         try:
             data = response.json()
-            if not isinstance(data, dict):
-                raise ParseError("not_an_object")
-            return parse_oldp_case(data, self._config.attribution)
-        except (ParseError, ValueError) as exc:
+        except ValueError:
             self._failures += 1
-            reason = exc.reason if isinstance(exc, ParseError) else "invalid_json"
-            _log.warning("legal.oldp.parse_failed", source="oldp", reason=reason)
+            _log.warning("legal.oldp.parse_failed", source="oldp", reason="invalid_json")
+            return None, True
+        if not isinstance(data, dict):
+            self._failures += 1
+            _log.warning("legal.oldp.parse_failed", source="oldp", reason="not_an_object")
+            return None, True
+        try:
+            return parse_oldp_case(data, self._config.attribution), False
+        except ParseError as exc:
+            self._failures += 1
+            _log.warning("legal.oldp.parse_failed", source="oldp", reason=exc.reason)
+            return None, False
+
+
+def _stamp(when: datetime) -> str:
+    return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_stamp(value: str) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class _Cursor:
+    """A capped run's resume point, stored by the ingestor between runs (legal.source_state)."""
+
+    before: str  # decision date (inclusive) the next run lists from
+    started: datetime  # start of the first run of the series
+    hold: str | None  # oldest update that failed for a passing reason
+
+    def dump(self) -> str:
+        return json.dumps(
+            {"before": self.before, "started": _stamp(self.started), "hold": self.hold}
+        )
+
+    @classmethod
+    def parse(cls, raw: str | None, now: Callable[[], datetime]) -> _Cursor | None:
+        if not raw:
             return None
+        try:
+            data = json.loads(raw)
+            before = date.fromisoformat(str(data["before"])).isoformat()
+        except (ValueError, KeyError, TypeError):
+            return None
+        started = _parse_stamp(str(data.get("started") or "")) or now()
+        hold = data.get("hold")
+        return cls(before, started, hold if isinstance(hold, str) and _parse_stamp(hold) else None)

@@ -1,14 +1,25 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 
-from fakes import KSCHG_XML, NEURIS, FakeSources, neuris_decision, neuris_member, neuris_page
+from fakes import (
+    KSCHG_XML,
+    NEURIS,
+    FakeSources,
+    neuris_decision,
+    neuris_member,
+    neuris_page,
+    oldp_detail,
+    oldp_item,
+)
 
 from casepal_legal.adapters.eurlex import EurLexStubAdapter
 from casepal_legal.adapters.gii import GiiAdapter
 from casepal_legal.adapters.neuris import NeurisAdapter
-from casepal_legal.config import GiiConfig, NeurisConfig
+from casepal_legal.adapters.oldp import OldpAdapter
+from casepal_legal.config import GiiConfig, NeurisConfig, OldpConfig
 from casepal_legal.http import PoliteClient
 from casepal_legal.index.memory import MemoryIndex
 from casepal_legal.ingest import Ingestor, LegalEmbedder, MemoryStateStore, SourceState
@@ -83,6 +94,52 @@ async def test_watermark_only_after_complete_runs(
     full = await ingestor.run(adapter)
     assert full.status == "ok"
     assert (await state.get("neuris")).watermark == "2024-05-15"  # type: ignore[union-attr]
+
+
+async def test_a_capped_backlog_resumes_and_finishes(
+    fake: FakeSources,
+    client: PoliteClient,
+    ingestor: Ingestor,
+    state: MemoryStateStore,
+    oldp_config: OldpConfig,
+) -> None:
+    items = [  # newest decision first, as the API lists them
+        oldp_item(i, f"2025-03-0{i}T00:00:00Z", decided=f"2025-02-{20 - i:02d}")
+        for i in range(1, 7)
+    ]
+    fake.oldp_pages = [items]
+    fake.oldp_details = {str(i["id"]): oldp_detail(i) for i in items}
+    adapter = OldpAdapter(client, replace(oldp_config, max_documents=2))
+
+    runs = [await ingestor.run(adapter) for _ in range(3)]
+    assert [r.status for r in runs] == ["partial", "partial", "ok"]
+    # Each night goes on where the last stopped. Cases on the cursor's own decision date do not
+    # count against the cap (a date can hold more cases than the cap), hence 3 on the second.
+    assert [r.documents for r in runs] == [2, 3, 1]
+    assert all(r.unchanged_documents == 0 for r in runs)  # nothing is processed twice
+    saved = await state.get("oldp")
+    assert saved is not None
+    assert saved.resume is None
+    assert saved.watermark == "2025-03-06T00:00:00Z"
+
+
+async def test_a_manual_limited_run_keeps_the_cursor(
+    fake: FakeSources,
+    client: PoliteClient,
+    ingestor: Ingestor,
+    state: MemoryStateStore,
+    oldp_config: OldpConfig,
+) -> None:
+    await state.save(
+        SourceState("oldp", None, "partial", datetime.now(UTC), resume='{"before": "2025-02-12"}')
+    )
+    items = [oldp_item(1, "2025-03-01T00:00:00Z", decided="2025-02-12")]
+    fake.oldp_pages = [items]
+    fake.oldp_details = {"1": oldp_detail(items[0])}
+    await ingestor.run(OldpAdapter(client, oldp_config), limit=1)
+    saved = await state.get("oldp")
+    assert saved is not None
+    assert saved.resume == '{"before": "2025-02-12"}'
 
 
 async def test_unavailable_source_keeps_the_watermark(

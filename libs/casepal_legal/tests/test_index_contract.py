@@ -54,7 +54,11 @@ def corpus() -> list[IndexedChunk]:
 
 
 def _pg_index() -> SearchIndex:
-    from casepal_legal.index.pg import PgVectorIndex, schema_v1_statements
+    from casepal_legal.index.pg import (
+        PgVectorIndex,
+        schema_v1_statements,
+        schema_v2_statements,
+    )
 
     url = make_url(os.environ["CASEPAL_TEST_PG_URL"])
     test_url = url.set(database="casepal_legal_test")
@@ -69,7 +73,7 @@ def _pg_index() -> SearchIndex:
     engine = create_engine(test_url)
     with engine.begin() as conn:
         conn.execute(text("DROP SCHEMA IF EXISTS legal CASCADE"))
-        for statement in schema_v1_statements(DIM):
+        for statement in [*schema_v1_statements(DIM), *schema_v2_statements()]:
             conn.execute(text(statement))
     return PgVectorIndex(engine, DIM)
 

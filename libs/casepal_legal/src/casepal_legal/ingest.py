@@ -5,6 +5,8 @@
   from the source document are deleted.
 * The watermark is stored only after a complete run. A failing source (after retries) ends its
   run with status ``source_unavailable``; the previous watermark stays, the next run repeats.
+* A run that stops at the document cap stores the adapter's resume cursor (``Resumable``) so the
+  next run goes on instead of starting over; a manual run with ``limit`` leaves the cursor alone.
 * Embedding inputs are public legal text, sealed as ``PublicLegalText`` (scope ``public``).
 """
 
@@ -21,7 +23,7 @@ from sqlalchemy import Engine, text
 
 from casepal_core.logging import get_logger
 from casepal_core.sealed import ReceiptKey
-from casepal_legal.adapters.base import Adapter
+from casepal_legal.adapters.base import Adapter, Resumable
 from casepal_legal.http import SourceUnavailable
 from casepal_legal.index.base import SearchIndex
 from casepal_legal.model import IndexedChunk, build_chunks
@@ -73,6 +75,7 @@ class SourceState:
     last_status: str
     last_run_at: datetime
     last_stats: dict[str, object] = field(default_factory=dict)
+    resume: str | None = None  # where a capped run goes on (Resumable adapters)
 
 
 class StateStore(Protocol):
@@ -101,7 +104,7 @@ class PgStateStore:
             with self._engine.begin() as conn:
                 row = conn.execute(
                     text(
-                        "SELECT source, watermark, last_status, last_run_at, last_stats "
+                        "SELECT source, watermark, last_status, last_run_at, last_stats, resume "
                         "FROM legal.source_state WHERE source = :s"
                     ),
                     {"s": source},
@@ -109,7 +112,9 @@ class PgStateStore:
             if row is None:
                 return None
             stats = row.last_stats if isinstance(row.last_stats, dict) else {}
-            return SourceState(row.source, row.watermark, row.last_status, row.last_run_at, stats)
+            return SourceState(
+                row.source, row.watermark, row.last_status, row.last_run_at, stats, row.resume
+            )
 
         return await asyncio.to_thread(query)
 
@@ -119,11 +124,11 @@ class PgStateStore:
                 conn.execute(
                     text(
                         "INSERT INTO legal.source_state "
-                        "(source, watermark, last_status, last_run_at, last_stats) "
-                        "VALUES (:s, :w, :st, :at, CAST(:stats AS jsonb)) "
+                        "(source, watermark, last_status, last_run_at, last_stats, resume) "
+                        "VALUES (:s, :w, :st, :at, CAST(:stats AS jsonb), :r) "
                         "ON CONFLICT (source) DO UPDATE SET watermark = EXCLUDED.watermark, "
                         "last_status = EXCLUDED.last_status, last_run_at = EXCLUDED.last_run_at, "
-                        "last_stats = EXCLUDED.last_stats"
+                        "last_stats = EXCLUDED.last_stats, resume = EXCLUDED.resume"
                     ),
                     {
                         "s": state.source,
@@ -131,6 +136,7 @@ class PgStateStore:
                         "st": state.last_status,
                         "at": state.last_run_at,
                         "stats": json.dumps(state.last_stats),
+                        "r": state.resume,
                     },
                 )
 
@@ -156,25 +162,30 @@ class Ingestor:
         stats = IngestStats(source=source)
         started = self._clock()
         previous = await self._state.get(source)
+        resume = previous.resume if previous else None
         if not adapter.available:
             stats.status = "not_available"
-            await self._finish(stats, previous.watermark if previous else None, started)
+            await self._finish(stats, previous.watermark if previous else None, started, resume)
             return stats
         since = previous.watermark if previous else None
+        if isinstance(adapter, Resumable):
+            adapter.resume_from(resume)
         try:
             async for doc in adapter.documents(since=since, limit=limit):
                 await self._apply(build_chunks(doc), doc.key, stats)
         except SourceUnavailable as exc:
             stats.status = "source_unavailable"
             _log.error("legal.ingest.source_unavailable", source=source, reason=exc.reason)
-            await self._finish(stats, since, started)
+            await self._finish(stats, since, started, resume)
             return stats
         stats.failed_documents = adapter.failures
         complete = getattr(adapter, "complete", True) and limit is None
         if not complete:
             stats.status = "partial"
         watermark = adapter.watermark if complete and adapter.watermark else since
-        await self._finish(stats, watermark, started)
+        if limit is None and isinstance(adapter, Resumable):
+            resume = None if complete else adapter.resume_cursor
+        await self._finish(stats, watermark, started, resume)
         return stats
 
     async def _apply(self, chunks: list[IndexedChunk], doc_key: str, stats: IngestStats) -> None:
@@ -194,7 +205,9 @@ class Ingestor:
             await self._index.delete(stale)
             stats.chunks_deleted += len(stale)
 
-    async def _finish(self, stats: IngestStats, watermark: str | None, started: datetime) -> None:
+    async def _finish(
+        self, stats: IngestStats, watermark: str | None, started: datetime, resume: str | None
+    ) -> None:
         stats.duration_ms = round((self._clock() - started).total_seconds() * 1000)
         await self._state.save(
             SourceState(
@@ -203,6 +216,7 @@ class Ingestor:
                 last_status=stats.status,
                 last_run_at=self._clock(),
                 last_stats={k: v for k, v in asdict(stats).items() if k != "source"},
+                resume=resume,
             )
         )
         _log.info(

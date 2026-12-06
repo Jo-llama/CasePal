@@ -1,8 +1,9 @@
 """Postgres backend: ``german`` full-text search + pgvector cosine distance, fused with RRF.
 
 The tables live in the ``legal`` schema of the app database (public data only). The schema is
-created by the api's Alembic migration ``0005_legal_index`` from ``schema_v1_statements``; a
-change to the schema needs a new function and a new migration, never an edit of this one.
+created by the api's Alembic migrations ``0005_legal_index`` (``schema_v1_statements``) and
+``0009_legal_resume`` (``schema_v2_statements``); a change to the schema needs a new function
+and a new migration, never an edit of an existing one.
 """
 
 from __future__ import annotations
@@ -125,6 +126,14 @@ def schema_v1_statements(dim: int) -> list[str]:
 
 
 SCHEMA_V1_DROP = ["DROP TABLE IF EXISTS legal.source_state", "DROP TABLE IF EXISTS legal.chunks"]
+
+
+def schema_v2_statements() -> list[str]:
+    """v2 (migration ``0009_legal_resume``): where a capped ingestion run goes on."""
+    return ["ALTER TABLE legal.source_state ADD COLUMN resume text"]
+
+
+SCHEMA_V2_DROP = ["ALTER TABLE legal.source_state DROP COLUMN IF EXISTS resume"]
 
 _WORD = re.compile(r"\w{2,}", re.UNICODE)
 
