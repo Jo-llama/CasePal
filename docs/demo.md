@@ -4,9 +4,9 @@ A 15-minute live demo plus questions, run on a laptop. The story is one employme
 from the first message to the lawyer's report. All people, companies and documents are invented.
 
 The case is created fresh for the day you present, so every deadline in it is current: the
-Kündigung arrived ten days ago and the deadline to sue (Klagefrist) is about a week and a half
-away. The presenter's sheet (`.data/demo/HANDOUT.md`) has the exact dates, the client's lines and
-what the report should find.
+Kündigung arrived 18 days ago and the deadline to sue (Klagefrist) ends within the week, so
+CasePal flags it as urgent. The presenter's sheet (`.data/demo/HANDOUT.md`) has the exact dates,
+the client's lines and what the report should find.
 
 ## Before the interview
 
@@ -17,8 +17,10 @@ what the report should find.
 2. `scripts/demo.sh up`, then run the whole story once. The first start builds the images and
    loads the legal sources, so it takes a while; later starts are much quicker. Note how long each
    step takes, so you know which pauses are normal.
-3. Keep the finished report from the rehearsal (`Bericht & Export` → PDF) on the desktop: it's
-   the fallback if the model is slow on the day.
+3. `scripts/demo.sh save-report`: keeps the rehearsal's report in `.data/demo/fallback/` (PDF and
+   Word with real names, and the pseudonymised PDF). Open the PDF once so it is one click away.
+4. Try the offline mode once: `scripts/demo.sh offline`, a few steps of the story, then
+   `scripts/demo.sh online`. See [Safety net](#safety-net).
 
 **30 minutes before**
 
@@ -177,13 +179,32 @@ before the interview, so you have a real figure.
 **"Is it in production?"** It's a working system, built and tested like production software, with
 the Azure setup written as code and no passwords in it. It hasn't been used with real clients.
 
+## Safety net
+
+Three levels, from least to most disruptive:
+
+1. **Slow model:** keep talking; the answer streams in. For step 8, the saved report
+   (`.data/demo/fallback/bericht.pdf`) can stand in for the live one.
+2. **No model at all** (network or Azure down): `scripts/demo.sh offline`. In about a minute the
+   stack runs with a scripted model and a fresh case; continue from step 3 with the new client
+   link. Everything except the wording is live: pseudonymisation, the vault, the deadline in code,
+   the citation check against the legal sources, the log and the exports.
+   - **Say it:** "I'm switching to offline mode. The assistant's wording is prepared, everything
+     else runs live." Each assessment in the report also says "Demo-Modus", so nothing is passed
+     off as the model's work.
+   - **Answer in order:** the scripted assistant asks the handout's questions in the handout's
+     order. Answer the question it asks; `Weiß ich nicht` works too.
+   - Afterwards: `scripts/demo.sh online`.
+3. **Anything else:** show the saved report and talk through it. Don't debug live.
+
 ## If something goes wrong
 
 | Problem | What to do |
 |---|---|
-| The model answers slowly | Keep talking about the step; the answer streams in. If it stalls, use the rehearsal report PDF for step 8. |
+| The model answers slowly | Keep talking about the step; the answer streams in. If it stalls, use the saved report for step 8. |
+| The model does not answer at all | `scripts/demo.sh offline` (see [Safety net](#safety-net)). |
 | "Ihre Nachricht wird kurz manuell geprüft" | That is the safety net working: the check was not certain. Say so; it is a good moment for step 7. |
 | No access code in Mailpit | `Neuen Code anfordern` after a minute; check the Mailpit tab is on the right inbox. |
 | Client link "nicht (mehr) gültig" | `scripts/demo.sh case` gives a new case and link in a few seconds. |
-| The report does not appear | It is prepared after the client confirms; give it a minute. Otherwise use the rehearsal PDF. |
-| Anything else | `scripts/demo.sh status`, then the rehearsal PDF. Don't debug live. |
+| The report does not appear | It is prepared after the client confirms; give it a minute. Otherwise use the saved report. |
+| Anything else | `scripts/demo.sh status`, then the saved report. Don't debug live. |

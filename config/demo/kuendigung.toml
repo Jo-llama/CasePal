@@ -1,0 +1,191 @@
+# Script for the mock model: the interview demo without a model endpoint (docs/demo.md).
+# Local only (the mock provider is refused when deployed). Synthetic content only.
+#
+# The questions follow the template's fact keys (config/templates/kuendigung.yaml) in the order of
+# the presenter's sheet. Each assessment belongs to a point of law by its title
+# (config/legal/issues/kuendigung.yaml) and cites only that point's own norms, so the citation
+# check can verify every citation (services/api/tests/test_demo.py).
+
+note = "(Demo-Modus: vorbereitete Bewertung, ohne Sprachmodell erstellt.)"
+
+opening = """Vielen Dank für Ihre Nachricht, das tut mir leid. Ich stelle Ihnen jetzt einige \
+Fragen, damit Ihre Anwältin bzw. Ihr Anwalt den Fall schnell einschätzen kann."""
+
+document_reply = "Vielen Dank, ich habe die Unterlage gelesen und zu Ihrem Fall genommen."
+
+closing = """Vielen Dank, ich habe alles Wichtige notiert. Bitte prüfen Sie jetzt die \
+Zusammenfassung."""
+
+[[questions]]
+key = "zugang_datum"
+ask = "An welchem Tag genau haben Sie das Kündigungsschreiben erhalten, und auf welchem Weg?"
+
+[[questions]]
+key = "kuendigung_form"
+ask = "Haben Sie die Kündigung als unterschriebenes Original auf Papier bekommen?"
+document = "kuendigungsschreiben"
+
+[[questions]]
+key = "unterzeichner"
+ask = "Wer hat die Kündigung unterschrieben, und lag eine Vollmacht bei?"
+
+[[questions]]
+key = "kuendigungsart"
+ask = "Ist es eine ordentliche oder eine fristlose Kündigung, und zu welchem Datum soll das Arbeitsverhältnis enden?"
+
+[[questions]]
+key = "beschaeftigt_seit"
+ask = "Seit wann arbeiten Sie dort, und gab es Unterbrechungen?"
+document = "arbeitsvertrag"
+
+[[questions]]
+key = "betriebsgroesse"
+ask = "Wie viele Beschäftigte hat der Betrieb ungefähr, Teilzeitkräfte und Auszubildende eingeschlossen?"
+
+[[questions]]
+key = "betriebsrat"
+ask = "Gibt es einen Betriebsrat, und wissen Sie, ob und wann er zu Ihrer Kündigung angehört wurde?"
+
+[[questions]]
+key = "gruende"
+ask = "Welche Gründe nennt Ihr Arbeitgeber für die Kündigung?"
+
+[[questions]]
+key = "abmahnungen"
+ask = "Haben Sie in den letzten Jahren eine Abmahnung bekommen?"
+document = "abmahnungen"
+
+[[questions]]
+key = "sonderkuendigungsschutz"
+ask = "Gilt für Sie ein besonderer Kündigungsschutz, zum Beispiel wegen Schwerbehinderung, Schwangerschaft, Elternzeit, Pflegezeit oder eines Betriebsratsamts?"
+
+[[questions]]
+key = "vertragsart"
+ask = "Ist Ihr Arbeitsvertrag unbefristet, und arbeiten Sie in Vollzeit?"
+
+[[questions]]
+key = "bruttogehalt"
+ask = "Wie hoch ist Ihr monatliches Bruttogehalt, einschließlich Zulagen?"
+document = "gehaltsabrechnungen"
+
+[[questions]]
+key = "abfindungsangebot"
+ask = "Hat Ihr Arbeitgeber Ihnen eine Abfindung oder einen Aufhebungsvertrag angeboten, und haben Sie schon etwas unterschrieben?"
+document = "schriftverkehr"
+
+[[questions]]
+key = "arbeitssuchend_gemeldet"
+ask = "Haben Sie sich schon bei der Agentur für Arbeit arbeitsuchend gemeldet?"
+
+[[questions]]
+key = "weitere_umstaende"
+ask = "Gibt es sonst noch etwas, das wichtig sein könnte, zum Beispiel Unterhaltspflichten oder freie Stellen im Betrieb?"
+
+# ---- assessments, one per point of law ---------------------------------------------------
+
+[[assessments]]
+title = "Klagefrist und Klageantrag"
+obersatz = "Der Mandant muss die Unwirksamkeit der Kündigung innerhalb von drei Wochen nach ihrem Zugang mit der Kündigungsschutzklage geltend machen."
+voraussetzungen = "Die Frist beginnt mit dem Zugang der schriftlichen Kündigung (§ 4 KSchG). Wird sie versäumt, gilt die Kündigung als von Anfang an wirksam (§ 7 KSchG); eine nachträgliche Zulassung der Klage kommt nur ausnahmsweise in Betracht (§ 5 KSchG)."
+subsumtion = "Nach den Angaben des Mandanten lag das Kündigungsschreiben am angegebenen Tag im Briefkasten. Die Frist läuft noch; ihr Ende ist im Abschnitt Fristen berechnet. Das Angebot eines Aufhebungsvertrags läuft vor dem Ende der Klagefrist ab."
+ergebnis = "Die Klagefrist ist noch offen, aber knapp. Die Klage sollte vorbereitet und über das Aufhebungsangebot vor dessen Ablauf entschieden werden."
+konfidenz = "hoch"
+offene_fragen = "Tageszeit des Einwurfs bestätigen lassen."
+
+[[assessments]]
+title = "Zugang der Kündigung"
+obersatz = "Zu prüfen ist, wann die Kündigung dem Mandanten zugegangen ist."
+voraussetzungen = "Eine schriftliche Kündigung unter Abwesenden wird wirksam, wenn sie so in den Machtbereich des Empfängers gelangt, dass unter gewöhnlichen Umständen mit der Kenntnisnahme zu rechnen ist (§ 130 BGB)."
+subsumtion = "Der Mandant fand das Schreiben abends in seinem Briefkasten. Ob es bereits zu den üblichen Zustellzeiten eingeworfen wurde, ist offen. Wurde es erst nach diesen Zeiten eingeworfen, ginge es erst am Folgetag zu."
+ergebnis = "Für die Fristberechnung ist vorsorglich vom früheren Zugang am Tag des Einwurfs auszugehen."
+konfidenz = "mittel"
+offene_fragen = "Wer hat das Schreiben eingeworfen, und zu welcher Uhrzeit? Gibt es einen Zustellnachweis des Arbeitgebers?"
+
+[[assessments]]
+title = "Schriftform der Kündigung"
+obersatz = "Die Kündigung muss schriftlich erklärt worden sein."
+voraussetzungen = "Die Kündigung eines Arbeitsverhältnisses bedarf der Schriftform, die elektronische Form ist ausgeschlossen (§ 623 BGB). Erforderlich ist die eigenhändige Unterschrift des Ausstellers (§ 126 BGB); ein Formverstoß führt zur Nichtigkeit (§ 125 BGB)."
+subsumtion = "Der Mandant hat ein auf Papier unterschriebenes Original erhalten."
+ergebnis = "Die Schriftform ist voraussichtlich gewahrt."
+konfidenz = "hoch"
+offene_fragen = "Original einsehen: eigenhändige Unterschrift oder nur ein Namenszug in Druckschrift?"
+
+[[assessments]]
+title = "Kündigungsberechtigung und Vollmacht"
+obersatz = "Zu prüfen ist, ob die Kündigung wegen fehlender Vollmachtsurkunde zurückgewiesen werden kann."
+voraussetzungen = "Kündigt ein Vertreter ohne Vorlage einer Vollmachtsurkunde, kann der Empfänger die Kündigung unverzüglich zurückweisen; das ist ausgeschlossen, wenn der Vollmachtgeber ihn von der Bevollmächtigung in Kenntnis gesetzt hatte (§ 174 BGB)."
+subsumtion = "Die Kündigung ist von der Teamleiterin Personal mit dem Zusatz „i. A.“ unterschrieben; eine Vollmacht lag nicht bei. Seit dem Zugang ist mehr als eine Woche vergangen. Eine Zurückweisung wäre damit kaum noch unverzüglich. Ob die Stellung als Teamleiterin Personal die Kenntnis der Bevollmächtigung vermittelt, ist offen."
+ergebnis = "Eine Zurückweisung kommt voraussichtlich nicht mehr in Betracht."
+konfidenz = "mittel"
+offene_fragen = "Ist die Unterzeichnerin im Betrieb als kündigungsberechtigt bekannt gemacht worden?"
+
+[[assessments]]
+title = "Anwendbarkeit des Kündigungsschutzgesetzes"
+obersatz = "Das Kündigungsschutzgesetz ist anwendbar, wenn das Arbeitsverhältnis länger als sechs Monate bestand und der Betrieb die Mindestgröße erreicht."
+voraussetzungen = "Wartezeit von sechs Monaten (§ 1 KSchG) und in der Regel mehr als zehn Arbeitnehmer, Teilzeitkräfte anteilig (§ 23 KSchG)."
+subsumtion = "Der Mandant ist seit über sieben Jahren beschäftigt. Am Standort arbeiten nach seinen Angaben ungefähr 120 Personen."
+ergebnis = "Das Kündigungsschutzgesetz ist anwendbar."
+konfidenz = "hoch"
+offene_fragen = "Keine."
+
+[[assessments]]
+title = "Soziale Rechtfertigung (§ 1 Abs. 2 KSchG)"
+obersatz = "Die Kündigung ist unwirksam, wenn sie sozial ungerechtfertigt ist."
+voraussetzungen = "Sozial gerechtfertigt ist eine Kündigung nur aus Gründen in der Person, im Verhalten oder aus dringenden betrieblichen Erfordernissen; die Tatsachen dafür muss der Arbeitgeber beweisen (§ 1 KSchG)."
+subsumtion = "Der Arbeitgeber stützt die Kündigung auf betriebliche Gründe, nämlich die Zusammenlegung der Schichtleitungen. Maßgeblich ist daher die Prüfung der betriebsbedingten Kündigung einschließlich der Sozialauswahl."
+ergebnis = "Die soziale Rechtfertigung hängt an der betriebsbedingten Kündigung; dort bestehen erhebliche Zweifel."
+konfidenz = "mittel"
+offene_fragen = "Begründung des Arbeitgebers schriftlich anfordern."
+
+[[assessments]]
+title = "Betriebsbedingte Kündigung und Sozialauswahl"
+obersatz = "Zu prüfen ist, ob dringende betriebliche Erfordernisse die Kündigung bedingen und ob die Sozialauswahl richtig getroffen wurde."
+voraussetzungen = "Der Arbeitsplatz muss durch eine unternehmerische Entscheidung wegfallen, eine Weiterbeschäftigung auf einem freien Arbeitsplatz darf nicht möglich sein, und unter vergleichbaren Arbeitnehmern sind Dauer der Betriebszugehörigkeit, Lebensalter, Unterhaltspflichten und Schwerbehinderung ausreichend zu berücksichtigen (§ 1 KSchG)."
+subsumtion = "Die beiden Schichtleitungen werden zusammengelegt; eine der beiden Stellen fällt weg. Die verbleibende Stelle erhält ein Kollege, der jünger ist, keine Unterhaltspflichten hat und erst seit drei Jahren im Betrieb ist. Der Mandant ist seit über sieben Jahren beschäftigt, verheiratet und hat zwei Kinder. Die Sozialauswahl erscheint damit fehlerhaft, es sei denn, die Kenntnisse des Kollegen im neuen Lagerverwaltungssystem rechtfertigen seine Herausnahme aus der Auswahl. Zudem war intern eine Stelle als Teamleitung Wareneingang ausgeschrieben, die dem Mandanten nicht angeboten wurde."
+ergebnis = "Die Kündigung ist voraussichtlich sozial ungerechtfertigt: Die Sozialauswahl ist angreifbar, und eine Weiterbeschäftigung auf der freien Stelle wurde nicht geprüft."
+konfidenz = "mittel"
+offene_fragen = "Anforderungsprofil der Teamleitung Wareneingang? Sind die Tätigkeiten beider Schichtleiter vergleichbar? Wie gewichtig sind die Systemkenntnisse des Kollegen tatsächlich?"
+
+[[assessments]]
+title = "Verhaltensbedingte Kündigung und Abmahnung"
+obersatz = "Zu prüfen ist, ob die Abmahnung die Kündigung stützen kann."
+voraussetzungen = "Eine verhaltensbedingte Kündigung setzt eine erhebliche Pflichtverletzung und in der Regel eine vorherige einschlägige Abmahnung voraus (§ 1 KSchG; zum Gedanken der Abmahnung § 314 BGB)."
+subsumtion = "Der Mandant wurde vor etwa acht Monaten wegen verspäteter Dokumentation der Schichtübergabe abgemahnt. Die Kündigung wird jedoch nicht auf sein Verhalten, sondern auf betriebliche Gründe gestützt; ein erneuter Pflichtverstoß ist nicht bekannt."
+ergebnis = "Die Abmahnung trägt die Kündigung derzeit nicht. Sie wird nur relevant, wenn der Arbeitgeber Kündigungsgründe nachschiebt."
+konfidenz = "mittel"
+offene_fragen = "Gab es nach der Abmahnung weitere Vorfälle oder Gespräche?"
+
+[[assessments]]
+title = "Anhörung des Betriebsrats"
+obersatz = "Die Kündigung ist unwirksam, wenn der Betriebsrat nicht ordnungsgemäß angehört wurde."
+voraussetzungen = "Der Betriebsrat ist vor jeder Kündigung zu hören; eine ohne Anhörung ausgesprochene Kündigung ist unwirksam. Bei einer ordentlichen Kündigung hat der Betriebsrat eine Woche Zeit für Bedenken; vor Ablauf dieser Woche darf der Arbeitgeber nur kündigen, wenn der Betriebsrat bereits abschließend Stellung genommen hat (§ 102 BetrVG)."
+subsumtion = "Nach Auskunft eines Betriebsratsmitglieds wurde der Betriebsrat erst drei Tage vor dem Datum des Kündigungsschreibens informiert und hat noch nicht Stellung genommen. Die Wochenfrist war bei Ausspruch der Kündigung daher noch nicht abgelaufen."
+ergebnis = "Die Kündigung ist voraussichtlich wegen nicht abgeschlossener Anhörung des Betriebsrats unwirksam."
+konfidenz = "mittel"
+offene_fragen = "Datum und Inhalt der Anhörung beim Betriebsrat erfragen. Hat der Betriebsrat vor Ausspruch doch abschließend Stellung genommen?"
+
+[[assessments]]
+title = "Kündigungsfrist"
+obersatz = "Zu prüfen ist, ob die Kündigung die gesetzliche Kündigungsfrist einhält."
+voraussetzungen = "Nach fünfjährigem Bestand des Arbeitsverhältnisses beträgt die Kündigungsfrist für den Arbeitgeber zwei Monate zum Ende eines Kalendermonats (§ 622 BGB)."
+subsumtion = "Das Arbeitsverhältnis besteht seit über sieben Jahren. Die Kündigung nennt als Beendigung das Ende des Folgemonats und ist damit einen Monat zu früh. Sie ist jedoch hilfsweise zum nächstmöglichen Termin erklärt."
+ergebnis = "Die Kündigung wirkt, soweit sie im Übrigen wirksam ist, erst zum Ende des übernächsten Monats. Das Aufhebungsangebot knüpft an den zu frühen Termin an."
+konfidenz = "hoch"
+offene_fragen = "Gilt ein Tarifvertrag oder eine vertragliche Regelung mit längeren Fristen?"
+
+[[assessments]]
+title = "Abfindung und Auflösung"
+obersatz = "Zu prüfen ist, wie das Abfindungsangebot des Arbeitgebers einzuordnen ist."
+voraussetzungen = "Einen gesetzlichen Abfindungsanspruch gibt es nur in besonderen Fällen, etwa bei einer betriebsbedingten Kündigung mit Abfindungsangebot im Kündigungsschreiben und Verstreichenlassen der Klagefrist (§ 1a KSchG) oder bei gerichtlicher Auflösung des Arbeitsverhältnisses (§ 9 KSchG, § 10 KSchG)."
+subsumtion = "Der Arbeitgeber bietet per E-Mail einen Aufhebungsvertrag mit 0,5 Monatsgehältern je Beschäftigungsjahr, ein gutes Zeugnis und eine Freistellung an. Das Angebot läuft vor dem Ende der Klagefrist ab und knüpft an den zu frühen Beendigungstermin an. Angesichts der Zweifel an Betriebsratsanhörung und Sozialauswahl ist die Verhandlungsposition des Mandanten gut. Ein Aufhebungsvertrag kann zudem zu einer Sperrzeit beim Arbeitslosengeld führen."
+ergebnis = "Das Angebot sollte nicht vorschnell angenommen werden; es bietet Spielraum für Nachverhandlungen über Höhe und Beendigungstermin."
+konfidenz = "mittel"
+offene_fragen = "Wie wichtig ist dem Mandanten der Erhalt des Arbeitsplatzes gegenüber einer Abfindung?"
+
+[fallback]
+obersatz = "Zu prüfen ist, ob dieser Punkt die Wirksamkeit der Kündigung berührt."
+voraussetzungen = "Maßgeblich sind die für diesen Punkt bereitgestellten Quellen."
+subsumtion = "Nach den bisherigen Angaben des Mandanten ergeben sich hierfür keine konkreten Anhaltspunkte."
+ergebnis = "Derzeit nicht entscheidungserheblich; im Erstgespräch kurz klären."
+konfidenz = "niedrig"
+offene_fragen = "Im Erstgespräch nachfragen."

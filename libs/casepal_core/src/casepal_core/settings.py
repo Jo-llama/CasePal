@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     prompts_dir: Path = Field(default_factory=lambda: _repo_root() / "prompts")
 
     llm_provider: LLMProvider = LLMProvider.MOCK
+    # Mock provider only: answers follow this script file (local demo without a model endpoint).
+    llm_mock_script: str = ""
     azure_openai_endpoint: str = ""
     azure_openai_api_version: str = "2024-10-21"
     azure_openai_chat_deployment: str = ""
@@ -77,6 +79,8 @@ class Settings(BaseSettings):
             self.azure_openai_endpoint and self.azure_openai_chat_deployment
         ):
             raise ValueError("azure provider needs endpoint and chat deployment")
+        if self.llm_mock_script and self.llm_provider is not LLMProvider.MOCK:
+            raise ValueError("a mock script needs the mock provider")
         return self
 
     def receipt_key_bytes(self) -> bytes:
