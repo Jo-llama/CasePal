@@ -39,6 +39,11 @@ Status: accepted (2026-11-24)
   Flagged laws are marked "Fassung zum Stichtag prüfen" in the sources and get one gap each. The
   Stand applies to the whole law, not a single §, so a flag means "may differ", and the lawyer
   checks the version. It does not supply the old text.
+
+  Since ADR-0024 the index keeps superseded versions from the day it first sees a new Stand.
+  Statutes are then retrieved, and § references checked, in the version in force on the
+  Stichtag; such sources show "Fassung bis …". The check above runs on the version used, so a
+  flag remains wherever no stored version covers the Stichtag.
 - **Public legal text in case prompts (change to ADR-0002):**
   - Where it is allowed: `LLMClient` accepts `PublicLegalText` in chat messages only for purposes
     listed in `PUBLIC_SOURCE_PURPOSES` (`analysis_issue`), and only with a valid receipt and scope

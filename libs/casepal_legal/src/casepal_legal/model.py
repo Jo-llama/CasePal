@@ -107,6 +107,10 @@ class IndexedChunk:
     version_date: date | None = None
     version_note: str | None = None
     attribution: str | None = None
+    # Statute versions (ADR-0024): the dates this text covers. None at either end is open: the
+    # current version has no valid_to, the oldest stored one no valid_from.
+    valid_from: date | None = None
+    valid_to: date | None = None
     embedding: tuple[float, ...] | None = field(default=None, compare=False)
 
     @property
@@ -118,10 +122,26 @@ class IndexedChunk:
         return replace(self, embedding=vector)
 
 
+DATE_FIELDS = ("decision_date", "version_date", "valid_from", "valid_to")
+
+
+def in_force(chunk: IndexedChunk, on: date | None) -> bool:
+    """Is this the version to use on ``on``? Without a date: the current one (ADR-0024)."""
+    if on is None:
+        return chunk.valid_to is None
+    starts = chunk.valid_from is None or chunk.valid_from <= on
+    return starts and (chunk.valid_to is None or on < chunk.valid_to)
+
+
+def archive_key(doc_key: str, version_date: date) -> str:
+    """Document key of a superseded version: 'gii:kschg@2021-06-14'."""
+    return f"{doc_key}@{version_date.isoformat()}"
+
+
 def chunk_to_json(chunk: IndexedChunk) -> dict[str, object]:
     data = asdict(chunk)
     data.pop("embedding", None)
-    for key in ("decision_date", "version_date"):
+    for key in DATE_FIELDS:
         if data[key] is not None:
             data[key] = data[key].isoformat()
     for key in ("file_numbers", "file_number_keys", "norms"):
@@ -131,7 +151,7 @@ def chunk_to_json(chunk: IndexedChunk) -> dict[str, object]:
 
 def chunk_from_json(data: dict[str, object]) -> IndexedChunk:
     values = dict(data)
-    for key in ("decision_date", "version_date"):
+    for key in DATE_FIELDS:
         raw = values.get(key)
         values[key] = date.fromisoformat(str(raw)) if raw else None
     for key in ("file_numbers", "file_number_keys", "norms"):

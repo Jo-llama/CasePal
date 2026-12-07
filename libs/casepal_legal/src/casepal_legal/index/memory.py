@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Sequence
+from datetime import date
 
 from casepal_legal.index.base import (
     CANDIDATES,
@@ -14,7 +15,7 @@ from casepal_legal.index.base import (
     check_vector,
     fuse,
 )
-from casepal_legal.model import IndexedChunk
+from casepal_legal.model import IndexedChunk, in_force
 from casepal_legal.text import tokens
 
 _K1 = 1.2
@@ -29,6 +30,8 @@ def matches(chunk: IndexedChunk, filters: SearchFilters) -> bool:
     if filters.areas and chunk.area not in filters.areas:
         return False
     if filters.law_keys and chunk.law_key not in filters.law_keys:
+        return False
+    if not in_force(chunk, filters.in_force_on):
         return False
     return not (
         filters.decided_from
@@ -112,11 +115,13 @@ class MemoryIndex:
     async def get(self, chunk_ids: Sequence[str]) -> list[IndexedChunk]:
         return [self._chunks[c] for c in chunk_ids if c in self._chunks]
 
-    async def norm(self, law_key: str, section_key: str) -> list[IndexedChunk]:
+    async def norm(
+        self, law_key: str, section_key: str, *, on: date | None = None
+    ) -> list[IndexedChunk]:
         found = [
             c
             for c in self._chunks.values()
-            if c.law_key == law_key and c.section_key == section_key
+            if c.law_key == law_key and c.section_key == section_key and in_force(c, on)
         ]
         return sorted(found, key=lambda c: c.locator)
 

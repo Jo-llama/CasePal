@@ -11,6 +11,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 
 from casepal_legal.index.base import SearchIndex
 from casepal_legal.model import IndexedChunk, file_number_key, law_key, section_key
@@ -120,7 +121,10 @@ class CitationVerifier:
     def __init__(self, index: SearchIndex) -> None:
         self._index = index
 
-    async def check(self, text: str, provided: Sequence[IndexedChunk]) -> list[CheckedCitation]:
+    async def check(
+        self, text: str, provided: Sequence[IndexedChunk], *, on: date | None = None
+    ) -> list[CheckedCitation]:
+        """Resolve every citation; § references against the version in force on ``on``."""
         provided_ids = {c.id for c in provided}
         checked: list[CheckedCitation] = []
         seen: set[tuple[str, str]] = set()
@@ -130,18 +134,18 @@ class CitationVerifier:
                 continue
             seen.add(key)
             if c.kind == "norm":
-                checked.append(await self._norm(c, provided_ids))
+                checked.append(await self._norm(c, provided_ids, on))
             elif c.kind in ("file_number", "ecli"):
                 checked.append(await self._decision(c, provided_ids))
             else:
                 checked.append(self._quote(c, provided))
         return checked
 
-    async def _norm(self, c: Citation, provided: set[str]) -> CheckedCitation:
+    async def _norm(self, c: Citation, provided: set[str], on: date | None) -> CheckedCitation:
         display = _norm_display(c)
         if not c.law:
             return CheckedCitation(c, "unverified", "law_missing", display)
-        chunks = await self._index.norm(law_key(c.law) or "", section_key(c.section) or "")
+        chunks = await self._index.norm(law_key(c.law) or "", section_key(c.section) or "", on=on)
         if not chunks:
             return CheckedCitation(c, "unverified", "not_in_index", display)
         if c.paragraph and any(ch.paragraph for ch in chunks):

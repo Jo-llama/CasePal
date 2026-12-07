@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fakes import (
     KSCHG_XML,
@@ -259,3 +259,70 @@ async def test_decisions_without_a_shared_ecli_are_all_kept(
     )
     assert stats.duplicate_documents == 0
     assert await index.counts() == {"neuris": 1, "oldp": 2}
+
+
+# --- statute versions (ADR-0024) -----------------------------------------------------------
+
+
+def _amended(stand: str, text: str = "vier Wochen") -> str:
+    return KSCHG_XML.replace("G v. 14.6.2021", f"G v. {stand}").replace("drei Wochen", text)
+
+
+async def test_a_new_stand_keeps_the_previous_version(
+    fake: FakeSources, client: PoliteClient, gii_config: GiiConfig, ingestor: Ingestor,
+    index: MemoryIndex,
+) -> None:  # fmt: skip
+    adapter = GiiAdapter(client, gii_config)
+    await ingestor.run(adapter)
+    first = await index.norm("kschg", "4")
+    assert (first[0].valid_from, first[0].valid_to) == (None, None)
+
+    fake.gii_xml["kschg"] = _amended("1.3.2026")
+    stats = await ingestor.run(adapter)
+    assert stats.chunks_archived == 5  # every paragraph of the previous version
+    now = await index.norm("kschg", "4")
+    assert now[0].doc_key == "gii:kschg"
+    assert now[0].version_date == now[0].valid_from == date(2026, 3, 1)
+    assert "vier Wochen" in now[0].text
+    then = await index.norm("kschg", "4", on=date(2024, 1, 1))
+    assert then[0].doc_key == "gii:kschg@2021-06-14"
+    assert then[0].version_date == date(2021, 6, 14)
+    assert (then[0].valid_from, then[0].valid_to) == (None, date(2026, 3, 1))
+    assert "drei Wochen" in then[0].text
+
+    again = await ingestor.run(adapter)
+    assert again.chunks_archived == 0
+    assert again.unchanged_documents == 1
+
+    fake.gii_xml["kschg"] = _amended("1.9.2026", "fünf Wochen")
+    await ingestor.run(adapter)
+    middle = await index.norm("kschg", "4", on=date(2026, 5, 1))
+    assert middle[0].doc_key == "gii:kschg@2026-03-01"
+    assert (middle[0].valid_from, middle[0].valid_to) == (date(2026, 3, 1), date(2026, 9, 1))
+    assert (await index.norm("kschg", "4", on=date(2024, 1, 1)))[0].doc_key == (
+        "gii:kschg@2021-06-14"
+    )
+
+
+async def test_a_correction_under_the_same_stand_replaces_the_text(
+    fake: FakeSources, client: PoliteClient, gii_config: GiiConfig, ingestor: Ingestor,
+    index: MemoryIndex,
+) -> None:  # fmt: skip
+    adapter = GiiAdapter(client, gii_config)
+    await ingestor.run(adapter)
+    fake.gii_xml["kschg"] = KSCHG_XML.replace("drei Wochen", "drei  Wochen (berichtigt)")
+    stats = await ingestor.run(adapter)
+    assert stats.chunks_archived == 0
+    assert await index.counts() == {"gii": 5}
+
+
+async def test_an_older_stand_is_not_archived_as_a_successor(
+    fake: FakeSources, client: PoliteClient, gii_config: GiiConfig, ingestor: Ingestor,
+    index: MemoryIndex,
+) -> None:  # fmt: skip
+    adapter = GiiAdapter(client, gii_config)
+    await ingestor.run(adapter)
+    fake.gii_xml["kschg"] = _amended("1.1.2020")  # a source glitch, not a new version
+    stats = await ingestor.run(adapter)
+    assert stats.chunks_archived == 0
+    assert await index.counts() == {"gii": 5}

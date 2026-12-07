@@ -25,7 +25,7 @@ from casepal_legal.adapters.neuris import parse_neuris_decision
 from casepal_legal.config import GiiLaw
 from casepal_legal.index.base import SearchFilters, SearchIndex, SearchRequest
 from casepal_legal.index.memory import MemoryIndex
-from casepal_legal.model import IndexedChunk, build_chunks, file_number_key
+from casepal_legal.model import IndexedChunk, build_chunks, chunk_id, file_number_key
 from casepal_llm.testing import hashed_embedding
 
 DIM = 16
@@ -58,6 +58,7 @@ def _pg_index() -> SearchIndex:
         PgVectorIndex,
         schema_v1_statements,
         schema_v2_statements,
+        schema_v3_statements,
     )
 
     url = make_url(os.environ["CASEPAL_TEST_PG_URL"])
@@ -73,7 +74,11 @@ def _pg_index() -> SearchIndex:
     engine = create_engine(test_url)
     with engine.begin() as conn:
         conn.execute(text("DROP SCHEMA IF EXISTS legal CASCADE"))
-        for statement in [*schema_v1_statements(DIM), *schema_v2_statements()]:
+        for statement in [
+            *schema_v1_statements(DIM),
+            *schema_v2_statements(),
+            *schema_v3_statements(),
+        ]:
             conn.execute(text(statement))
     return PgVectorIndex(engine, DIM)
 
@@ -241,3 +246,65 @@ async def test_dimension_mismatch_is_refused(backend: SearchIndex) -> None:
         await backend.upsert([bad])
     with pytest.raises(ValueError, match="dimension"):
         await backend.search(SearchRequest("x", vector=[0.1]))
+
+
+# --- statute versions (ADR-0024) -----------------------------------------------------------
+
+CHANGED = date(2021, 6, 14)  # the current Stand of the fixture KSchG
+OLD_KEY = "gii:kschg@2008-03-26"
+
+
+def versions() -> list[IndexedChunk]:
+    """The fixture KSchG twice: an archived version (Stand 2008) and the current one."""
+    current = [c for c in corpus() if c.doc_key == "gii:kschg"]
+    old = [
+        replace(
+            c,
+            id=chunk_id(OLD_KEY, c.locator),
+            doc_key=OLD_KEY,
+            text=c.text.replace("drei Wochen", "zwei Wochen"),
+            version_date=date(2008, 3, 26),
+            valid_to=CHANGED,
+        )
+        for c in current
+    ]
+    decisions = [c for c in corpus() if c.kind == "decision"]
+    return [*_embed(old), *(replace(c, valid_from=CHANGED) for c in current), *decisions]
+
+
+@pytest.fixture
+async def versioned(backend: SearchIndex) -> SearchIndex:
+    await backend.upsert(versions())
+    if backend.name == "azure_ai_search":
+        import asyncio
+
+        await asyncio.sleep(3)
+    return backend
+
+
+async def test_norm_lookup_picks_the_version_in_force(versioned: SearchIndex) -> None:
+    now = await versioned.norm("kschg", "4")
+    assert [(c.doc_key, c.version_date) for c in now] == [("gii:kschg", CHANGED)]
+    then = await versioned.norm("kschg", "4", on=date(2015, 1, 1))
+    assert [c.doc_key for c in then] == [OLD_KEY]
+    assert then[0].valid_to == CHANGED
+    assert "zwei Wochen" in then[0].text
+    assert [c.doc_key for c in await versioned.norm("kschg", "4", on=CHANGED)] == ["gii:kschg"]
+    # the oldest stored version also stands for the time before it: nothing older is known
+    assert [c.doc_key for c in await versioned.norm("kschg", "4", on=date(1990, 1, 1))] == [OLD_KEY]
+
+
+async def test_search_sees_one_version_and_every_decision(versioned: SearchIndex) -> None:
+    query = "Kündigung Klage innerhalb Wochen nach Zugang"
+    now = {h.chunk.doc_key for h in await versioned.search(SearchRequest(query, top_k=50))}
+    assert "gii:kschg" in now
+    assert OLD_KEY not in now
+    then = {
+        h.chunk.doc_key
+        for h in await versioned.search(
+            SearchRequest(query, filters=SearchFilters(in_force_on=date(2015, 1, 1)), top_k=50)
+        )
+    }
+    assert OLD_KEY in then
+    assert "gii:kschg" not in then
+    assert "neuris:KARE900000001" in then  # decisions have no versions
