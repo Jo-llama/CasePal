@@ -46,8 +46,10 @@ pnpm install && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
 `scripts/demo.sh up` starts the stack, loads the legal sources once and creates a synthetic
 Kündigung case dated relative to today; the presenter's sheet is written to `.data/demo/HANDOUT.md`.
-`scripts/demo.sh case` makes a fresh case, `status` and `reset` do what they say. The presenter's
-script is [docs/demo.md](docs/demo.md).
+`scripts/demo.sh case` makes a fresh case, `status` and `reset` do what they say. `save-report`
+keeps the rehearsal's report as a fallback, and `offline` runs the demo with a scripted model
+(no model endpoint needed; `online` switches back). The presenter's script is
+[docs/demo.md](docs/demo.md).
 
 ### Trying the client entry locally
 

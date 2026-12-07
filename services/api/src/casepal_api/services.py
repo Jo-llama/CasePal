@@ -242,7 +242,7 @@ def build_services(settings: ApiSettings) -> Services:
         model_name=(
             settings.azure_openai_chat_deployment
             if settings.llm_provider is LLMProvider.AZURE
-            else "mock"
+            else ("mock-script" if settings.llm_mock_script else "mock")
         ),
     )
     blobs = _blob_store(settings)

@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # The CasePal interview demo on this machine. Synthetic data only; see docs/demo.md.
 #
-#   scripts/demo.sh up        start the stack, load the legal sources once, create a demo case
-#   scripts/demo.sh case      create another fresh demo case (new client link)
-#   scripts/demo.sh status    what is running, which model, how many legal sources
-#   scripts/demo.sh reset     wipe all local data (cases, uploads, legal index) and start over
-#   scripts/demo.sh down      stop the stack (data is kept)
+#   scripts/demo.sh up           start the stack, load the legal sources once, create a demo case
+#   scripts/demo.sh case         create another fresh demo case (new client link)
+#   scripts/demo.sh save-report  keep the newest finished report (the rehearsal's) as a fallback
+#   scripts/demo.sh offline      no model endpoint: scripted answers (config/demo), new case
+#   scripts/demo.sh online       back to the model in .env, new case
+#   scripts/demo.sh status       what is running, which model, how many legal sources
+#   scripts/demo.sh reset        wipe all local data (cases, uploads, legal index) and start over
+#   scripts/demo.sh down         stop the stack (data is kept)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 OUT=.data/demo
 MARKER="$OUT/legal-index-provider"  # the index's vectors only fit the provider that made them
+OFFLINE="$OUT/offline"              # present while the scripted model is running
+SCRIPT=/app/config/demo/kuendigung.toml
 
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'demo: %s\n' "$*" >&2; exit 1; }
@@ -43,11 +48,11 @@ ensure_legal_index() {
     echo "legal index: built with '$want', kept"
     return
   fi
-  if [[ -n $have ]]; then
-    say "Model provider changed ($have -> $want): rebuilding the legal index"
-    docker compose exec -T postgres psql -q -U postgres -d casepal_app \
-      -c "TRUNCATE legal.chunks, legal.source_state" >/dev/null
-  fi
+  # Unknown or other provider (also an index loaded by hand before this script): start clean, or
+  # unchanged documents would keep vectors from another model.
+  say "Legal index built for '${have:-unknown}', needed for '$want': rebuilding it"
+  docker compose exec -T postgres psql -q -U postgres -d casepal_app \
+    -c "TRUNCATE legal.chunks, legal.source_state" >/dev/null
   say "Loading public legal sources (statutes, then decisions; a few minutes)"
   legal ingest --source gii
   legal ingest --source neuris --limit 40 || echo "warning: NeuRIS decisions not loaded; statutes are enough for the demo"
@@ -62,6 +67,7 @@ new_case() {
 
 up() {
   preflight
+  rm -f "$OFFLINE"
   say "Starting the stack (first build takes a while)"
   docker compose up -d --build --wait
   ensure_legal_index
@@ -69,10 +75,36 @@ up() {
   say "Ready. Presenter sheet: $OUT/HANDOUT.md   Story: docs/demo.md"
 }
 
+# The scripted model needs no endpoint. The legal index stays as it is: its vectors were made by
+# the real model, but sources are still found by norm and by keyword, which is what the report uses.
+offline() {
+  say "Switching to the scripted model (no model endpoint needed)"
+  CASEPAL_LLM_PROVIDER=mock CASEPAL_LLM_MOCK_SCRIPT=$SCRIPT docker compose up -d --wait api worker
+  mkdir -p "$OUT" && touch "$OFFLINE"
+  new_case
+  say "Offline mode. Answers and assessments are prepared (marked 'Demo-Modus' in the report)."
+}
+
+online() {
+  say "Switching back to the model in .env"
+  docker compose up -d --wait api worker
+  rm -f "$OFFLINE"
+  new_case
+}
+
+save_report() {
+  say "Keeping the newest finished report"
+  uv run --quiet python -m casepal_api.demo --save-report --out "$OUT"
+}
+
 status() {
   docker compose ps --format 'table {{.Service}}\t{{.Status}}'
   echo
-  echo "model provider (.env): $(provider)"
+  if [[ -f $OFFLINE ]]; then
+    echo "model: scripted (offline mode; 'scripts/demo.sh online' to switch back)"
+  else
+    echo "model provider (.env): $(provider)"
+  fi
   echo "legal index built for: $(cat "$MARKER" 2>/dev/null || echo none)"
   if curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
     echo "api: healthy"
@@ -85,6 +117,9 @@ status() {
 case "${1:-}" in
   up) up ;;
   case) preflight; new_case ;;
+  save-report) save_report ;;
+  offline) preflight; offline ;;
+  online) preflight; online ;;
   status) status ;;
   reset)
     read -r -p "Delete all local CasePal data (cases, uploads, legal index)? [y/N] " answer
@@ -94,5 +129,5 @@ case "${1:-}" in
     up
     ;;
   down) docker compose down ;;
-  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -18,6 +18,7 @@ COPY --from=build /opt/venv /opt/venv
 COPY prompts /app/prompts
 COPY config/templates /app/config/templates
 COPY config/legal /app/config/legal
+COPY config/demo /app/config/demo
 COPY services/api/alembic.ini /app/alembic.ini
 COPY services/api/migrations /app/migrations
 WORKDIR /app

@@ -1,8 +1,9 @@
 """Dates of the synthetic demo case, relative to the day the demo runs.
 
-The Kündigung was received ten days ago, so the three-week Klagefrist (§ 4 KSchG) is close but
-open. Every other date keeps the same distance to it as in the original test case, so the planted
-issues hold on any demo day (``tests/test_demo.py``):
+The Kündigung was received 18 days ago, so the three-week Klagefrist (§ 4 KSchG) ends in three
+days, or in up to seven when a weekend or holidays move it (§ 193 BGB): open, and within the seven
+days in which CasePal flags it as urgent. The other dates keep their distance to it, so the
+planted issues hold on any demo day (``tests/test_demo.py``):
 
 * the Betriebsrat was told four days before the Zugang; its week (§ 102 Abs. 2 BetrVG) was not
   over when the letter was written;
@@ -96,13 +97,13 @@ class Timeline:
 
 
 def timeline(today: date) -> Timeline:
-    zugang = today - timedelta(days=10)
+    zugang = today - timedelta(days=18)
     letter = zugang - timedelta(days=1)
     next_month = _add_months(zugang.replace(day=1), 1)
     notice_stated = _month_end(next_month.year, next_month.month)
     two_months = _add_months(zugang, 2)
     notice_correct = _month_end(two_months.year, two_months.month)
-    offer_sent = zugang + timedelta(days=7)
+    offer_sent = zugang + timedelta(days=15)
     abmahnung = _weekday_before(zugang - timedelta(days=250))
     start = _add_months(zugang.replace(day=1), -(7 * 12 + 8))
     promotion = _add_months(start, 40)
@@ -116,7 +117,7 @@ def timeline(today: date) -> Timeline:
         notice_correct=notice_correct,
         merge=notice_stated + timedelta(days=1),
         offer_sent=offer_sent,
-        offer_deadline=offer_sent + timedelta(days=10),
+        offer_deadline=offer_sent + timedelta(days=5),
         release_from=offer_sent + timedelta(days=7),
         abmahnung=abmahnung,
         incidents=(abmahnung - timedelta(days=17), abmahnung - timedelta(days=10)),

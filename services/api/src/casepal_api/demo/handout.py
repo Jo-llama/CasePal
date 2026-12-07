@@ -49,7 +49,7 @@ Client e-mail on the case: {CLIENT_EMAIL}
 
 ## 1. First message (paste into the intake chat)
 
-> Hallo, ich habe vor zehn Tagen die Kündigung bekommen und weiß nicht, was ich jetzt machen soll.
+> Hallo, ich habe vor gut zwei Wochen die Kündigung bekommen und weiß nicht, was ich jetzt machen soll.
 > Ich arbeite seit {_month_year(t.start)} bei der {EMPLOYER} in Musterstadt, seit
 > {t.promotion.year} als Schichtleiter in der Spätschicht. Der Brief lag am {weekday(t.zugang)},
 > {de(t.zugang)}, in meinem Briefkasten, datiert ist er auf den {de(t.letter)}. Da steht, dass
