@@ -36,6 +36,7 @@ type Report = {
     version_date: string | null;
     attribution: string | null;
     fassung?: string | null; // set when the version may differ on the Stichtag
+    valid_to?: string | null; // set when a superseded version (in force on the Stichtag) was used
   }[];
   stichtag?: { label: string; date: string | null } | null; // absent in older reports
 };
@@ -197,6 +198,7 @@ export function ReportsTab({ caseId, lawyer }: { caseId: string; lawyer: boolean
                 </a>{" "}
                 – {q.title}
                 {q.version_date ? ` (Stand ${q.version_date})` : ""}
+                {q.valid_to ? ` – Fassung bis ${q.valid_to}` : ""}
                 {q.fassung ? <strong> – Fassung zum Stichtag prüfen</strong> : null}
                 {q.attribution ? ` · ${q.attribution}` : ""}
               </li>

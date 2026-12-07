@@ -263,23 +263,25 @@ class AnalysisEngine:
         for f in facts:
             by_key.setdefault(f.key, []).append(f.value)
         selected = catalogue.select(by_key)
+        # Statutes are taken in the version in force on the Stichtag where the index keeps one
+        # (ADR-0024); without a Stichtag, or before the stored history, the current version.
+        stichtag = catalogue.stichtag(by_key)
 
         assessments: list[dict[str, Any]] = []
         all_sources: dict[str, IndexedChunk] = {}
         excluded_total = 0
         for item in selected:
-            sources = await self._sources(case_id, item.issue)
+            sources = await self._sources(case_id, item.issue, stichtag)
             excluded_total += len(sources.sealed.excluded)
             for src in sources.sealed.sources:
                 all_sources[src.chunk.id] = src.chunk
             assessments.append(
-                await self._assess(case_id, template, catalogue, item, facts, sources)
+                await self._assess(case_id, template, catalogue, item, facts, sources, stichtag)
             )
 
         today = self._clock().date()
         deadlines = compute_deadlines(case, facts, today, [s.issue.key for s in selected])
         quellen = self._source_list(all_sources.values())
-        stichtag = catalogue.stichtag(by_key)
         fassung_gaps = (
             _check_fassung(quellen, stichtag, catalogue.stichtag_label)
             if catalogue.stichtag_fact
@@ -338,12 +340,14 @@ class AnalysisEngine:
     async def _contains_case_entity(self, case_id: str, text: str) -> bool:
         return bool(await asyncio.to_thread(self._vault.match, case_id, text))
 
-    async def _sources(self, case_id: str, issue: Issue) -> _IssueSources:
+    async def _sources(self, case_id: str, issue: Issue, stichtag: date | None) -> _IssueSources:
         index = self._retriever.index
         chunks: dict[str, IndexedChunk] = {}
         missing: list[str] = []
         for ref in issue.norms:
-            found = await index.norm(law_key(ref.law) or "", section_key(ref.section) or "")
+            found = await index.norm(
+                law_key(ref.law) or "", section_key(ref.section) or "", on=stichtag
+            )
             if ref.paragraph:
                 found = [c for c in found if c.paragraph in (None, ref.paragraph)]
             if not found:
@@ -353,11 +357,15 @@ class AnalysisEngine:
         catalogue_query = self._catalogue_query(issue)
         decisions = await self._retriever.search(
             catalogue_query,
-            filters=SearchFilters(kinds=("decision",), decided_from=DECIDED_FROM),
+            filters=SearchFilters(
+                kinds=("decision",), decided_from=DECIDED_FROM, in_force_on=stichtag
+            ),
             top_k=DECISIONS_PER_ISSUE,
         )
         statutes = await self._retriever.search(
-            catalogue_query, filters=SearchFilters(kinds=("statute",)), top_k=6
+            catalogue_query,
+            filters=SearchFilters(kinds=("statute",), in_force_on=stichtag),
+            top_k=6,
         )
         extra = [h.chunk for h in statutes if h.chunk.id not in chunks][:EXTRA_NORMS_PER_ISSUE]
         ordered = [*chunks.values(), *extra, *(h.chunk for h in decisions)][:MAX_SOURCES]
@@ -398,6 +406,7 @@ class AnalysisEngine:
         item: Selected,
         facts: Sequence[Fact],
         sources: _IssueSources,
+        stichtag: date | None,
     ) -> dict[str, Any]:
         issue = item.issue
         sealed: list[SealedSource] = sources.sealed.sources
@@ -443,7 +452,7 @@ class AnalysisEngine:
             texts["konfidenz"] = "niedrig"
         provided = [s.chunk for s in sealed]
         body = "\n".join(texts[f] for f in FIELDS if f != "konfidenz")
-        checked = await self._verifier.check(body, provided)
+        checked = await self._verifier.check(body, provided, on=stichtag)
         unverified = sum(1 for c in checked if c.status != "verified")
         _log.info(
             "analysis.issue",
@@ -641,6 +650,8 @@ class AnalysisEngine:
                     "title": first.heading if statute else first.title,
                     "url": first.url,
                     "version_date": first.version_date.isoformat() if first.version_date else None,
+                    # set when a superseded version was used (in force on the Stichtag)
+                    "valid_to": first.valid_to.isoformat() if first.valid_to else None,
                     "decision_date": (
                         first.decision_date.isoformat() if first.decision_date else None
                     ),

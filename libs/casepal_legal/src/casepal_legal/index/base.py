@@ -25,6 +25,9 @@ class SearchFilters:
     areas: tuple[str, ...] = ()
     law_keys: tuple[str, ...] = ()
     decided_from: date | None = None
+    # Statute version in force on this date; None: the current version (ADR-0024).
+    # Decisions have no versions and always pass.
+    in_force_on: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,8 +67,11 @@ class SearchIndex(Protocol):
 
     # ---- lookups for citation verification (ADR-0011) ----------------------------------
 
-    async def norm(self, law_key: str, section_key: str) -> list[IndexedChunk]:
-        """All chunks of a § / Artikel (every Absatz), e.g. ('kschg', '4')."""
+    async def norm(
+        self, law_key: str, section_key: str, *, on: date | None = None
+    ) -> list[IndexedChunk]:
+        """All chunks of a § / Artikel (every Absatz), e.g. ('kschg', '4'), in the version in
+        force on ``on`` (default: the current one)."""
         ...
 
     async def decisions(

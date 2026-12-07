@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 
 from casepal_legal.index.base import CANDIDATES, Hit, SearchRequest, check_vector
-from casepal_legal.model import IndexedChunk
+from casepal_legal.model import DATE_FIELDS, IndexedChunk
 from casepal_legal.text import tokens
 
 API_VERSION = "2024-07-01"
@@ -48,7 +48,7 @@ _STRING_FIELDS = [
     "attribution",
 ]
 _COLLECTIONS = ("file_numbers", "file_number_keys", "norms")
-_DATES = ("decision_date", "version_date")
+_DATES = DATE_FIELDS
 _SELECT = ",".join(["id", *_STRING_FIELDS, *_COLLECTIONS, *_DATES])
 
 TokenProvider = Callable[[], Awaitable[str]]
@@ -130,7 +130,17 @@ def odata_filter(request: SearchRequest) -> str | None:
         clauses.append(
             f"(kind ne 'decision' or decision_date ge {f.decided_from.isoformat()}T00:00:00Z)"
         )
-    return " and ".join(clauses) or None
+    clauses.append(in_force_filter(f.in_force_on))
+    return " and ".join(clauses)
+
+
+def in_force_filter(on: date | None) -> str:
+    if on is None:
+        return "valid_to eq null"
+    day = f"{on.isoformat()}T00:00:00Z"
+    return (
+        f"(valid_from eq null or valid_from le {day}) and (valid_to eq null or valid_to gt {day})"
+    )
 
 
 def simple_query(text: str) -> str:
@@ -277,9 +287,13 @@ class AzureSearchIndex:
         found = {r["id"]: _chunk(r) for r in rows}
         return [found[c] for c in chunk_ids if c in found]
 
-    async def norm(self, law_key: str, section_key: str) -> list[IndexedChunk]:
+    async def norm(
+        self, law_key: str, section_key: str, *, on: date | None = None
+    ) -> list[IndexedChunk]:
         rows = await self._all(
-            f"law_key eq {_quote(law_key)} and section_key eq {_quote(section_key)}", _SELECT
+            f"law_key eq {_quote(law_key)} and section_key eq {_quote(section_key)}"
+            f" and {in_force_filter(on)}",
+            _SELECT,
         )
         return sorted((_chunk(r) for r in rows), key=lambda c: c.locator)
 

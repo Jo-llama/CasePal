@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator, Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -148,13 +149,17 @@ def blocks(report: Mapping[str, Any], view: str) -> Iterator[tuple[str, str]]:
         yield (
             "small",
             (
-                f"Gesetze in der aktuellen Fassung. Stichtag ({stichtag['label']}): {when}. "
+                f"Gesetze in der am Stichtag geltenden Fassung, soweit gespeichert, sonst in der "
+                f"aktuellen. Stichtag ({stichtag['label']}): {when}. "
                 "Markierte Gesetze wurden kurz vor oder nach dem Stichtag geändert (siehe Lücken)."
             ),
         )
     for s in report["quellen"]:
         date_text = s.get("version_date") and f"Stand {s['version_date']}"
         date_text = date_text or (s.get("decision_date") and f"vom {s['decision_date']}") or ""
+        if s.get("valid_to"):  # a superseded version, the one in force on the Stichtag
+            until = date.fromisoformat(s["valid_to"]).strftime("%d.%m.%Y")
+            date_text = f"{date_text}, Fassung bis {until}"
         check = " – Fassung zum Stichtag prüfen" if s.get("fassung") else ""
         yield "item", f"{s['citation']} – {s['title']} ({date_text}){check}"
         yield "small", s["url"]

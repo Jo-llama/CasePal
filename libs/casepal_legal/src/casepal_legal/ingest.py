@@ -11,6 +11,10 @@
   are matched by ECLI; the source earlier in SOURCE_PRECEDENCE keeps it: a lower-ranked copy
   is skipped (and removed if it was indexed before), a higher-ranked one replaces earlier copies.
   Decisions without an ECLI are not matched.
+* A statute whose Stand moves forward keeps its previous version (ADR-0024): the old chunks are
+  copied to ``<key>@<old Stand>`` with ``valid_to`` = the new Stand, and the new chunks start
+  there (``valid_from``). The first version stored stays open towards the past. A text change
+  under the same Stand (a correction) or a Stand that moves backwards replaces in place.
 * Embedding inputs are public legal text, sealed as ``PublicLegalText`` (scope ``public``).
 """
 
@@ -19,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -30,7 +34,16 @@ from casepal_core.sealed import ReceiptKey
 from casepal_legal.adapters.base import Adapter, Resumable
 from casepal_legal.http import SourceUnavailable
 from casepal_legal.index.base import SearchIndex
-from casepal_legal.model import IndexedChunk, Kind, LegalDocument, SourceId, build_chunks
+from casepal_legal.model import (
+    IndexedChunk,
+    Kind,
+    LegalDocument,
+    SourceId,
+    archive_key,
+    build_chunks,
+    chunk_id,
+    content_hash,
+)
 from casepal_llm import LLMClient
 
 _log = get_logger("legal.ingest")
@@ -42,6 +55,10 @@ SOURCE_PRECEDENCE: tuple[SourceId, ...] = (SourceId.NEURIS, SourceId.OLDP)
 def _rank(source: str) -> int:
     ranks = [s.value for s in SOURCE_PRECEDENCE]
     return ranks.index(source) if source in ranks else len(ranks)
+
+
+def _rehashed(chunk: IndexedChunk) -> IndexedChunk:
+    return replace(chunk, content_hash=content_hash(chunk))
 
 
 class LegalEmbedder:
@@ -78,6 +95,7 @@ class IngestStats:
     chunks_deleted: int = 0
     failed_documents: int = 0
     duplicate_documents: int = 0  # kept from a higher-ranked source instead
+    chunks_archived: int = 0  # superseded statute versions kept (ADR-0024)
     duration_ms: int = 0
 
 
@@ -216,6 +234,8 @@ class Ingestor:
                 chunks = []  # a better source has it; drop any copy indexed before
             else:
                 replaced = [c.id for c in copies if _rank(c.source) > own]
+        if doc.kind is Kind.STATUTE and existing:
+            chunks = await self._keep_previous_version(doc, chunks, list(existing), stats)
         changed = [c for c in chunks if existing.get(c.id) != c.content_hash]
         stale = sorted((set(existing) - {c.id for c in chunks}) | set(replaced))
         if not changed and not stale:
@@ -230,6 +250,40 @@ class Ingestor:
         if stale:
             await self._index.delete(stale)
             stats.chunks_deleted += len(stale)
+
+    async def _keep_previous_version(
+        self,
+        doc: LegalDocument,
+        chunks: list[IndexedChunk],
+        existing: list[str],
+        stats: IngestStats,
+    ) -> list[IndexedChunk]:
+        """Archive the stored version if the Stand moved forward; date the new chunks."""
+        stored = await self._index.get(sorted(existing))
+        dated = next((c for c in stored if c.version_date is not None), None)
+        if dated is None or dated.version_date is None:
+            return chunks
+        since = dated.valid_from
+        if doc.version_date is not None and doc.version_date > dated.version_date:
+            key = archive_key(doc.key, dated.version_date)
+            archived = [
+                _rehashed(
+                    replace(
+                        c,
+                        id=chunk_id(key, c.locator),
+                        doc_key=key,
+                        valid_to=doc.version_date,
+                        embedding=None,
+                    )
+                )
+                for c in stored
+            ]
+            embedded = await self._embedder.embed(archived)
+            await self._index.upsert(embedded)
+            stats.chunks_archived += len(embedded)
+            stats.chunks_embedded += len(embedded)
+            since = doc.version_date
+        return [_rehashed(replace(c, valid_from=since)) for c in chunks]
 
     async def _finish(
         self, stats: IngestStats, watermark: str | None, started: datetime, resume: str | None

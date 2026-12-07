@@ -3,7 +3,8 @@
 The tables live in the ``legal`` schema of the app database (public data only). The schema is
 created by the api's Alembic migrations ``0005_legal_index`` (``schema_v1_statements``) and
 ``0009_legal_resume`` (``schema_v2_statements``); a change to the schema needs a new function
-and a new migration, never an edit of an existing one.
+and a new migration, never an edit of an existing one. ``0010_legal_versions``
+(``schema_v3_statements``) adds the validity range of statute versions (ADR-0024).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from casepal_legal.index.base import (
     check_vector,
     fuse,
 )
-from casepal_legal.model import IndexedChunk
+from casepal_legal.model import DATE_FIELDS, IndexedChunk
 
 T = TypeVar("T")
 
@@ -59,6 +60,8 @@ COLUMNS = [
     "version_date",
     "version_note",
     "attribution",
+    "valid_from",
+    "valid_to",
 ]
 
 
@@ -135,6 +138,30 @@ def schema_v2_statements() -> list[str]:
 
 SCHEMA_V2_DROP = ["ALTER TABLE legal.source_state DROP COLUMN IF EXISTS resume"]
 
+
+def schema_v3_statements() -> list[str]:
+    """v3 (migration ``0010_legal_versions``): validity range of statute versions."""
+    return [
+        "ALTER TABLE legal.chunks ADD COLUMN valid_from date, ADD COLUMN valid_to date",
+        "CREATE INDEX ix_legal_chunks_current ON legal.chunks (law_key, section_key) "
+        "WHERE valid_to IS NULL",
+    ]
+
+
+SCHEMA_V3_DROP = [
+    "DROP INDEX IF EXISTS legal.ix_legal_chunks_current",
+    "DELETE FROM legal.chunks WHERE valid_to IS NOT NULL",  # superseded versions
+    "ALTER TABLE legal.chunks DROP COLUMN IF EXISTS valid_from, DROP COLUMN IF EXISTS valid_to",
+]
+
+
+def _in_force_sql(on: date | None, params: dict[str, Any]) -> str:
+    if on is None:
+        return "valid_to IS NULL"
+    params["f_on"] = on
+    return "(valid_from IS NULL OR valid_from <= :f_on) AND (valid_to IS NULL OR valid_to > :f_on)"
+
+
 _WORD = re.compile(r"\w{2,}", re.UNICODE)
 
 
@@ -165,6 +192,7 @@ def _filters_sql(filters: SearchFilters, params: dict[str, Any]) -> str:
     if filters.decided_from:
         params["f_decided_from"] = filters.decided_from
         clauses.append("(kind <> 'decision' OR decision_date >= :f_decided_from)")
+    clauses.append(_in_force_sql(filters.in_force_on, params))
     return "".join(f" AND {c}" for c in clauses)
 
 
@@ -172,7 +200,7 @@ def _row_to_chunk(row: RowMapping) -> IndexedChunk:
     data = {c: row[c] for c in COLUMNS}
     for key in ("file_numbers", "file_number_keys", "norms"):
         data[key] = tuple(data[key] or ())
-    for key in ("decision_date", "version_date"):
+    for key in DATE_FIELDS:
         if data[key] is not None and not isinstance(data[key], date):
             data[key] = date.fromisoformat(str(data[key]))
     return IndexedChunk(**data)
@@ -307,10 +335,12 @@ class PgVectorIndex:
         found = {c.id: c for c in await self._select("id = ANY(:ids)", {"ids": list(chunk_ids)})}
         return [found[c] for c in chunk_ids if c in found]
 
-    async def norm(self, law_key: str, section_key: str) -> list[IndexedChunk]:
-        return await self._select(
-            "law_key = :l AND section_key = :s", {"l": law_key, "s": section_key}
-        )
+    async def norm(
+        self, law_key: str, section_key: str, *, on: date | None = None
+    ) -> list[IndexedChunk]:
+        params: dict[str, Any] = {"l": law_key, "s": section_key}
+        where = f"law_key = :l AND section_key = :s AND {_in_force_sql(on, params)}"
+        return await self._select(where, params)
 
     async def decisions(
         self, *, file_number_key: str | None = None, ecli: str | None = None

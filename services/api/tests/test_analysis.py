@@ -5,9 +5,12 @@ Synthetic data only.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import zipfile
+from dataclasses import replace
+from datetime import date
 from typing import Any
 
 import pypdfium2 as pdfium
@@ -20,10 +23,12 @@ from casepal_api.auth import StaffRole
 from casepal_api.db import Fact
 from casepal_api.services import Services
 from casepal_core.sealed import ReceiptKey
+from casepal_legal.index.memory import MemoryIndex
+from casepal_legal.model import chunk_from_json, chunk_id
 from casepal_llm.interceptor import RecordingBackend
-from casepal_llm.testing import MockStep, ScriptedBackend, WireToolCall
+from casepal_llm.testing import MockStep, ScriptedBackend, WireToolCall, hashed_embedding
 
-from .conftest import Auth, Clock, H, Invite
+from .conftest import SNAPSHOT, Auth, Clock, H, Invite
 
 LAWYER = StaffRole.HANDLING_LAWYER
 ASSISTANT = StaffRole.ASSISTANT
@@ -174,6 +179,64 @@ def test_a_law_amended_after_the_stichtag_is_flagged(
     (bgb_gap,) = [g for g in _fassung_gaps(report) if g["text"].startswith("BGB:")]
     assert bgb_gap["kind"] == "fassung_nach_stichtag"
     assert "nach dem Stichtag" in bgb_gap["text"]
+
+
+async def _keep_older_bgb(index: MemoryIndex) -> None:
+    """The BGB as if the ingest had kept its previous version: Stand 01.12.2023, in force until
+    the current Stand of 23.07.2026 (synthetic version history over the real snapshot texts)."""
+    current = [
+        chunk_from_json(c)
+        for c in json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+        if c["doc_key"] == "gii:bgb"
+    ]
+    changed = date(2026, 7, 23)
+    assert {c.version_date for c in current} == {changed}
+    old_key = "gii:bgb@2023-12-01"
+    old = [
+        replace(
+            c,
+            id=chunk_id(old_key, c.locator),
+            doc_key=old_key,
+            version_date=date(2023, 12, 1),
+            valid_to=changed,
+        )
+        for c in current
+    ]
+    await index.upsert(
+        [
+            c.with_embedding(tuple(hashed_embedding(c.embedding_input, 8)))
+            for c in [*old, *(replace(c, valid_from=changed) for c in current)]
+        ]
+    )
+
+
+def test_the_version_in_force_on_the_stichtag_is_cited(
+    client: TestClient,
+    auth: Auth,
+    session: Invite,
+    services: Services,
+    receipts: ReceiptKey,
+    legal_index: MemoryIndex,
+) -> None:
+    asyncio.run(_keep_older_bgb(legal_index))
+    _add_facts(services, receipts, session.case_id, zugang_datum="04.05.2026, per Post")
+    _confirm(client)
+    _, report = _report(client, auth, session.case_id)
+    bgb = [s for s in report["quellen"] if s["kind"] == "statute" and s["law"] == "BGB"]
+    assert bgb
+    assert {(s["version_date"], s["valid_to"]) for s in bgb} == {("2023-12-01", "2026-07-23")}
+    assert set(_statute_flags(report, "BGB")) == {None}  # Stand 2023: well before the Zugang
+    assert not [g for g in _fassung_gaps(report) if g["text"].startswith("BGB:")]
+    cited = [
+        c
+        for a in report["wuerdigung"]
+        for c in a["citations"]
+        if c["display"].endswith(" BGB") and c["status"] == "verified"
+    ]
+    assert cited
+    assert {c["version_date"] for c in cited} == {"2023-12-01"}
+    shown = [text for kind, text in blocks(report, "pseudonymised") if "§ 623 BGB" in text]
+    assert any("Fassung bis 23.07.2026" in text for text in shown)
 
 
 def test_without_a_stichtag_the_versions_are_reported_as_unchecked(

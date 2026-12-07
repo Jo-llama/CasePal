@@ -83,3 +83,31 @@ async def test_verified_but_not_provided_is_marked(
     checked = await verifier.check("§ 23 KSchG", [c for c in provided if c.section == "§ 4"])
     assert checked[0].status == "verified"
     assert checked[0].provided is False
+
+
+async def test_a_norm_resolves_against_the_version_in_force_on_the_date() -> None:
+    from dataclasses import replace
+    from datetime import date
+
+    from casepal_legal.model import chunk_id
+
+    index = MemoryIndex()
+    current = build_chunks(parse_gii(KSCHG_XML.encode(), GiiLaw("kschg"), GII))
+    changed = date(2021, 6, 14)
+    old = [
+        replace(
+            c,
+            id=chunk_id("gii:kschg@2008-03-26", c.locator),
+            doc_key="gii:kschg@2008-03-26",
+            version_date=date(2008, 3, 26),
+            valid_to=changed,
+        )
+        for c in current
+    ]
+    await index.upsert([*old, *(replace(c, valid_from=changed) for c in current)])
+    verifier = CitationVerifier(index)
+    now = await verifier.check("§ 4 KSchG", [])
+    then = await verifier.check("§ 4 KSchG", [], on=date(2015, 1, 1))
+    assert now[0].version_date == "2021-06-14"
+    assert then[0].version_date == "2008-03-26"
+    assert set(then[0].chunk_ids) == {c.id for c in old if c.section == "§ 4"}

@@ -1,6 +1,6 @@
 # ADR-0024: Statute versions on the Stichtag
 
-Status: proposed (2026-12-07), needs a decision
+Status: accepted (2026-12-07)
 
 ## Context
 
@@ -44,22 +44,43 @@ So no source can give us an older official text today.
    a configured law and report when NeuRIS starts to return history. Building the adapter now
    would target an API that does not return the data yet.
 
-## Proposal
+## Decision
 
-Option 2, plus the live check from option 3:
+Option 2, plus the live check from option 3. Option 2 gives correct texts for every Stichtag
+after its rollout, at the cost of one schema change; the report keeps the flag for older
+Stichtage. The live check tells us when option 3 becomes possible, which would fill the history
+backwards.
 
-- Option 2 gives correct texts for every Stichtag after its rollout, at the cost of one schema
-  change. The report keeps the flag for older Stichtage.
-- The NeuRIS check costs one request per law per night. It tells us when option 3 becomes
-  possible, and that option would then fill the history backwards.
+- **Validity per chunk:** `valid_from` and `valid_to` (`IndexedChunk`; Postgres migration
+  `0010_legal_versions`; two filterable fields in Azure AI Search, added to the existing index by
+  `ensure`). Empty means open: the current version has no `valid_to`, the oldest stored one no
+  `valid_from`. Every row indexed before this change is therefore "the only version, valid for
+  every date", which is what we know; no backfill is needed.
+- **Ingest** (`Ingestor._keep_previous_version`): when a law arrives with a later Stand than the
+  stored one, the stored chunks are copied to the document key `gii:<law>@<old Stand>` with
+  `valid_to` = the new Stand, and the new chunks start there (`valid_from`). A text change
+  under the same Stand (a correction) replaces in place; a Stand that moves backwards is
+  treated as a source glitch and replaces in place too. Run stats count `chunks_archived`.
+- **Choosing a version:** `SearchFilters.in_force_on` and `SearchIndex.norm(..., on=)` select
+  the chunk with `valid_from <= date < valid_to`; exactly one version of a law matches. Without
+  a date, only current versions are returned, so nothing that does not ask sees old texts.
+  Decisions have no versions and always match.
+- **Analysis** (ADR-0021): statutes are retrieved, and § references checked (ADR-0011), in the
+  version in force on the Stichtag. A superseded version is labelled "Fassung bis <date>" in the
+  report and the staff view. The Fassung check still runs on the version used: the Stand of an
+  amending law is not the day it took effect, so "kurz vor dem Stichtag" stays a flag, and a
+  Stichtag older than the stored history falls back to the oldest version with its flag.
+- **Live check:** `test_neuris_serves_no_statute_history_yet` (nightly, `-m live`) fails when
+  NeuRIS returns more than one KSchG version for 2010 to today.
 
-Not decided here: how long superseded versions are kept. The longest limitation periods in
-labour law suggest at least 4 years after `valid_to`.
+## Consequences / known limits
 
-## Consequences if accepted
-
-- The index stores `valid_from` and `valid_to` per chunk. Retrieval takes the Stichtag, so
-  `Retriever.case_sources` gets a date argument.
-- The citation check (ADR-0011) resolves a § reference against the version used in the
-  analysis, not the current one.
-- The report names the version it cites ("in der Fassung vom …").
+- **History starts with the first new Stand after the rollout.** Cases with an earlier Stichtag
+  keep relying on the flag and the lawyer's check.
+- **The version boundary is the Stand date** (date of the amending law), not the day the
+  amendment took effect, which may be later. Between the two, the report may cite the newer
+  text; the "kurz vor dem Stichtag" flag covers that window.
+- **Superseded versions are kept without a time limit for now.** They are public texts, a few
+  thousand chunks per amended law at most. A retention rule (at least 4 years after `valid_to`,
+  the longest limitation periods in labour law) can follow when the index grows.
+- **Each archived version is embedded again** (new chunk ids). That happens once per amendment.

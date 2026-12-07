@@ -53,15 +53,24 @@ async def test_hybrid_query_shape_and_managed_identity_auth() -> None:
     }  # fmt: skip
     assert body["filter"] == (
         "search.in(kind, 'decision', '|') and "
-        "(kind ne 'decision' or decision_date ge 2015-01-01T00:00:00Z)"
+        "(kind ne 'decision' or decision_date ge 2015-01-01T00:00:00Z) and "
+        "valid_to eq null"  # current statute versions only (ADR-0024)
     )
     assert body["top"] == 5
 
 
 def test_filter_values_are_quoted() -> None:
     request = SearchRequest("x", filters=SearchFilters(law_keys=("o'neill",)))
-    assert odata_filter(request) == "search.in(law_key, 'o''neill', '|')"
+    assert odata_filter(request) == "search.in(law_key, 'o''neill', '|') and valid_to eq null"
     assert simple_query("[PERSON_1]") == "*"
+
+
+def test_a_date_selects_the_statute_version_in_force() -> None:
+    request = SearchRequest("x", filters=SearchFilters(in_force_on=date(2015, 1, 1)))
+    assert odata_filter(request) == (
+        "(valid_from eq null or valid_from le 2015-01-01T00:00:00Z) and "
+        "(valid_to eq null or valid_to gt 2015-01-01T00:00:00Z)"
+    )
 
 
 def test_index_definition() -> None:

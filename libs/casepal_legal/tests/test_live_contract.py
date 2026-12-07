@@ -128,3 +128,27 @@ async def test_oldp_list_and_detail(live: PoliteClient) -> None:
     assert build_chunks(doc)
     assert doc.decision_date
     assert doc.decision_date <= date.today()
+
+
+async def test_neuris_serves_no_statute_history_yet(live: PoliteClient) -> None:
+    """Watch for older statute versions in NeuRIS (ADR-0024, option 3).
+
+    In December 2026 NeuRIS returns only the current version of a law, even for a coverage range
+    of years. When this check fails, it has started to serve history: the index could then be
+    filled backwards from it instead of only keeping versions from the day it first saw them.
+    """
+    found = (
+        await live.get(
+            f"{NEURIS}/legislation",
+            params={
+                "eli": "eli/bund/bgbl-1/1951/s499",  # KSchG
+                "temporalCoverageFrom": "2010-01-01",
+                "temporalCoverageTo": date.today().isoformat(),
+                "size": 50,
+            },
+        )
+    ).json()
+    assert isinstance(found, dict)
+    versions = {m["item"]["legislationIdentifier"] for m in found["member"]}
+    assert versions, "the KSchG is no longer found by its work ELI"
+    assert len(versions) == 1, "NeuRIS now returns older KSchG versions: see ADR-0024, option 3"
