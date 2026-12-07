@@ -247,7 +247,9 @@ def build_services(settings: ApiSettings) -> Services:
     )
     blobs = _blob_store(settings)
     app_audit = AppAudit(SqlAuditLog(sessions, audit_event, mirror=blob_mirror(blobs)))
-    documents = DocumentService(sessions, blobs, vault, build_processor(settings, pseudonymiser))
+    documents = DocumentService(
+        sessions, blobs, vault, build_processor(settings, pseudonymiser), templates
+    )
     return Services(
         settings=settings,
         sessions=sessions,

@@ -89,12 +89,17 @@ Then switch to the staff panel, tab `Übersicht`: the deadline warning is alread
 
 ### 5. The documents (client tab, 2 minutes)
 
-**Show:** upload `01_Kuendigungsschreiben_Foto.jpg` (a phone photo) and the e-mail
-`05_Email_Aufhebungsangebot_….pdf`. Wait for "Der Assistent liest die Unterlage …".
+**Show:** drag `01_Kuendigungsschreiben_Foto.jpg` (a phone photo) and the e-mail
+`05_Email_Aufhebungsangebot_….pdf` together onto the drop area. Under "Ihre Unterlagen" they
+appear as "Kündigungsschreiben" and "Angebot Aufhebungsvertrag", and the matching requested items
+get a tick. Wait for "Der Assistent liest die Unterlage …". (All five files work too, but the
+assistant reads them one after the other, which takes a few minutes.)
 
 **Say:**
-- Clients send what they have: photos and scans. CasePal reads them (text recognition), checks them
-  against what the client said, and asks if something doesn't match.
+- Clients send what they have: photos and scans, several at once. CasePal reads them (text
+  recognition), checks them against what the client said, and asks if something doesn't match.
+- The names come from the content, by fixed rules, not from the file name: the browser doesn't
+  even send the file name, because "Kuendigung_Mustermann.pdf" already contains a name.
 - Before any text from a document goes to the model, the names, addresses, IBANs and personnel
   numbers in it are replaced, and the result is checked a second time. If that check is not
   certain, the text is held back for a human to look at instead of being sent. CasePal fails

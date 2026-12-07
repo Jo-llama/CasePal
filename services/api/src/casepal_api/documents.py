@@ -13,7 +13,8 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from casepal_api.db import Document, DocumentPage, DocumentRequest, SqlReviewQueue
+from casepal_api.db import Case, Document, DocumentPage, DocumentRequest, SqlReviewQueue
+from casepal_api.templates import TemplateRegistry
 from casepal_core.logging import get_logger
 from casepal_core.pii import Finding
 from casepal_docs import crypto
@@ -52,11 +53,13 @@ class DocumentService:
         blobs: BlobStore,
         vault: DocumentVault,
         processor: DocumentProcessor,
+        templates: TemplateRegistry | None = None,
     ) -> None:
         self._sessions = sessions
         self._blobs = blobs
         self._vault = vault
         self._processor = processor
+        self._templates = templates or TemplateRegistry()
         self._review = SqlReviewQueue(sessions)
 
     # ---- upload (client) ----------------------------------------------------------------
@@ -148,6 +151,7 @@ class DocumentService:
                             receipt=page.content.receipt if page.content else None,
                         )
                     )
+                self._name(s, doc, [p.content.text for p in result.pages if p.content])
                 if doc.checklist_key:
                     for req in s.scalars(
                         select(DocumentRequest).where(
@@ -177,6 +181,19 @@ class DocumentService:
             reason=reason or "none",
         )
         return status
+
+    def _name(self, s: Session, doc: Document, texts: Sequence[str]) -> None:
+        """Generic name from the first page with text (pseudonymised; the template's rules,
+        never the file name). A document dropped without an item is filed under its type's."""
+        case = s.get(Case, doc.case_id)
+        template = self._templates.get(case.template_id) if case else None
+        first = next((t for t in texts if t.strip()), "")
+        found = template.classify(first) if template else None
+        if found is None:
+            return
+        doc.doc_type = found.key
+        if doc.checklist_key is None:
+            doc.checklist_key = found.checklist
 
     # ---- access -------------------------------------------------------------------------
 

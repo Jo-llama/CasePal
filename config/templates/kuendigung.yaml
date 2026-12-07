@@ -106,3 +106,35 @@ documents:
   - key: schriftverkehr
     label: "Sonstiger Schriftverkehr zur Kündigung (E-Mails, Angebote)"
     reason: "Falls es Angebote oder Fristen gibt, die beachtet werden müssen."
+
+# Generic names for uploaded documents, found by code in the pseudonymised text of the first page
+# (never from the file name, never from the model). Of the types whose pattern occurs, the one
+# that occurs first wins: a letter's subject comes before what it mentions further down.
+# `fallback` types (form only, such as an e-mail header) count only if no other type occurs.
+# `checklist` files a document dropped without an item under that item.
+document_types:
+  - key: kuendigung
+    label: "Kündigungsschreiben"
+    pattern: '\bk(?:ü|ue)ndigung\b|\bk(?:ü|ue)ndigen wir\b'
+    checklist: kuendigungsschreiben
+  - key: abmahnung
+    label: "Abmahnung"
+    pattern: '\babmahnung\b'
+    checklist: abmahnungen
+  - key: arbeitsvertrag
+    label: "Arbeitsvertrag"
+    pattern: '\barbeitsvertrag\b|\bnachtrag zum arbeitsvertrag\b'
+    checklist: arbeitsvertrag
+  - key: gehaltsabrechnung
+    label: "Gehaltsabrechnung"
+    pattern: '(?:entgelt|gehalts|lohn|verdienst)abrechnung'
+    checklist: gehaltsabrechnungen
+  - key: aufhebungsangebot
+    label: "Angebot Aufhebungsvertrag"
+    pattern: 'aufhebungs(?:vertrag|angebot|vereinbarung)|abwicklungsvertrag|einvernehmliche\w* (?:lösung|beendigung|trennung)'
+    checklist: schriftverkehr
+  - key: email
+    label: "E-Mail"
+    pattern: '^\s*(?:von|an|cc|betreff)\s*:'
+    checklist: schriftverkehr
+    fallback: true

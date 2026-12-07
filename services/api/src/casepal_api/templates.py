@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,18 @@ class DocumentSpec:
 
 
 @dataclass(frozen=True)
+class DocumentTypeSpec:
+    """A generic name for an uploaded document ("Abmahnung"), found by ``pattern`` in its
+    pseudonymised text. Never derived from the file name, never from the model."""
+
+    key: str
+    label: str
+    pattern: re.Pattern[str]
+    checklist: str | None = None
+    fallback: bool = False
+
+
+@dataclass(frozen=True)
 class CaseTemplate:
     id: str
     version: int
@@ -50,6 +63,7 @@ class CaseTemplate:
     documents: tuple[DocumentSpec, ...]
     max_rounds: int
     max_questions_per_turn: int
+    document_types: tuple[DocumentTypeSpec, ...] = ()
 
     @property
     def fact_keys(self) -> tuple[str, ...]:
@@ -64,6 +78,22 @@ class CaseTemplate:
 
     def document(self, key: str) -> DocumentSpec | None:
         return next((d for d in self.documents if d.key == key), None)
+
+    def document_type(self, key: str) -> DocumentTypeSpec | None:
+        return next((t for t in self.document_types if t.key == key), None)
+
+    def classify(self, text: str) -> DocumentTypeSpec | None:
+        """The type whose pattern occurs first in ``text``; form-only (fallback) types count
+        only if no other type occurs."""
+        for fallback in (False, True):
+            hits = [
+                (m.start(), i, t)
+                for i, t in enumerate(self.document_types)
+                if t.fallback is fallback and (m := t.pattern.search(text))
+            ]
+            if hits:
+                return min(hits, key=lambda h: (h[0], h[1]))[2]
+        return None
 
 
 def _parse(data: dict[str, Any]) -> CaseTemplate:
@@ -89,6 +119,16 @@ def _parse(data: dict[str, Any]) -> CaseTemplate:
         ),
         max_rounds=int(limits.get("max_rounds", 12)),
         max_questions_per_turn=int(limits.get("max_questions_per_turn", 2)),
+        document_types=tuple(
+            DocumentTypeSpec(
+                str(t["key"]),
+                str(t["label"]),
+                re.compile(str(t["pattern"]), re.IGNORECASE | re.MULTILINE),
+                str(t["checklist"]) if t.get("checklist") else None,
+                bool(t.get("fallback", False)),
+            )
+            for t in data.get("document_types", [])
+        ),
     )
 
 
@@ -100,6 +140,9 @@ class TemplateRegistry:
             keys = template.fact_keys
             if len(set(keys)) != len(keys):
                 raise ValueError(f"duplicate fact keys in {path.name}")
+            for doc_type in template.document_types:
+                if doc_type.checklist and template.document(doc_type.checklist) is None:
+                    raise ValueError(f"unknown checklist item {doc_type.checklist} in {path.name}")
             self._templates[template.id] = template
 
     def get(self, template_id: str) -> CaseTemplate | None:

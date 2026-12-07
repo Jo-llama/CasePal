@@ -39,6 +39,9 @@ Client e-mail on the case: {CLIENT_EMAIL}
 
 ## Documents to upload (in `documents/`)
 
+Drag several at once onto the drop area: CasePal names each one by its content and files it
+under the matching item. The item in the table is where each one lands.
+
 | File | Checklist item |
 |---|---|
 | `01_Kuendigungsschreiben_Foto.jpg` | Kündigungsschreiben (phone photo, goes through OCR) |

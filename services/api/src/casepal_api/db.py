@@ -206,6 +206,8 @@ class Document(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     case_id: Mapped[str] = mapped_column(ForeignKey("case.id", ondelete="CASCADE"), index=True)
     checklist_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # generic name from the pseudonymised text (template document_types), never the file name
+    doc_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # uploaded → processing → ready | infected | rejected | blocked_review
     status: Mapped[str] = mapped_column(String(16), default="uploaded")
     reason: Mapped[str | None] = mapped_column(String(32), nullable=True)

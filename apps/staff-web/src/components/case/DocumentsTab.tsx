@@ -6,7 +6,7 @@ import { api, download } from "@/lib/api";
 
 import { messageOf, useLoad } from "./useLoad";
 
-type Doc = { id: string; checklist_key: string | null; status: string; reason: string | null; kind: string; pages: number | null; size_bytes: number };
+type Doc = { id: string; checklist_key: string | null; type_label: string | null; status: string; reason: string | null; kind: string; pages: number | null; size_bytes: number };
 
 const STATUS: Record<string, string> = {
   uploaded: "hochgeladen",
@@ -50,7 +50,7 @@ export function DocumentsTab({ caseId, lawyer }: { caseId: string; lawyer: boole
         <tbody>
           {data?.map((d) => (
             <tr key={d.id}>
-              <td>{d.checklist_key ?? "weitere Unterlage"}</td>
+              <td>{d.type_label ?? d.checklist_key ?? "weitere Unterlage"}</td>
               <td>{STATUS[d.status] ?? d.status}</td>
               <td>{d.pages ?? "–"}</td>
               <td>

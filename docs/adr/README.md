@@ -25,3 +25,4 @@
 - [ADR-0023: Azure deployment — Bicep, managed identities, private networking](0023-azure-deployment.md)
 - [ADR-0024: Statute versions on the Stichtag](0024-historical-statute-versions.md)
 - [ADR-0025: A document's statements stand beside the client's account](0025-document-statements-beside-the-account.md)
+- [ADR-0026: Documents are named by their content, never by their file name](0026-document-names-from-content.md)
