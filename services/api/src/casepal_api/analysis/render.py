@@ -92,6 +92,10 @@ def blocks(report: Mapping[str, Any], view: str) -> Iterator[tuple[str, str]]:
         yield "item", f"{e['label']}: {e['value']} [{e['source']}; {'; '.join(e['reasons'])}]"
     if not t["streitig"]:
         yield "p", "–"
+    if t.get("laut_unterlagen"):  # reports before ADR-0025 have none
+        yield "h2", "Laut Unterlagen (Darstellung der Unterlage, nicht bewertet)"
+        for e in t["laut_unterlagen"]:
+            yield "item", f"{e['label']}: {e['value']} [{e['source']}]"
     if t["fragen_mandant"]:
         yield "h2", "Fragen der Mandantschaft an die Kanzlei"
         for e in t["fragen_mandant"]:

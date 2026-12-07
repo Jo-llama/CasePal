@@ -267,19 +267,23 @@ def test_tatbestand_is_chronological_and_separates_disputed(
     assert [e["key"] for e in t["fragen_mandant"]] == ["rechtsfrage_mandant"]
 
 
-def test_a_document_that_contradicts_the_client_is_disputed_and_named(
-    client: TestClient, auth: Auth, session: Invite, services: Services, receipts: ReceiptKey,
+def test_a_documents_statements_are_listed_apart_and_reach_the_analysis_with_their_source(
+    client: TestClient,
+    auth: Auth,
+    session: Invite,
+    services: Services,
+    receipts: ReceiptKey,
     recording: RecordingBackend,
-) -> None:  # fmt: skip
+) -> None:
     """D3 rehearsal: the letter says the works council was properly heard, the client says it was
-    told days before and never answered. Both stand, the Tatbestand marks the point as disputed,
-    and the analysis sees which statement is the document's."""
-    _add_facts(
-        services, receipts, session.case_id, betriebsrat="Ja, erst drei Tage vorher informiert"
-    )
-    sealed = receipts.seal_pseudonymised(
-        "Laut Kündigungsschreiben: ordnungsgemäß angehört", session.case_id
-    )
+    told days before and never answered. Both stand. Code cannot tell whether two wordings
+    contradict (they almost never match word for word), so the Tatbestand lists the document's
+    statements in their own section instead of marking every point disputed; the analysis sees
+    which statement is the document's."""
+    told = "Ja, erst drei Tage vorher informiert"
+    _add_facts(services, receipts, session.case_id, betriebsrat=told)
+    stated = "Laut Kündigungsschreiben: ordnungsgemäß angehört"
+    sealed = receipts.seal_pseudonymised(stated, session.case_id)
     with services.sessions.begin() as s:
         s.add(
             Fact(
@@ -295,14 +299,19 @@ def test_a_document_that_contradicts_the_client_is_disputed_and_named(
         )
     _confirm(client)
     _, report = _report(client, auth, session.case_id)
-    disputed = [e for e in report["tatbestand"]["streitig"] if e["key"] == "betriebsrat"]
-    assert sorted(e["source"] for e in disputed) == ["Angabe im Gespräch", "Unterlage (S. 1)"]
-    for entry in disputed:
-        assert any(r.startswith("abweichend:") for r in entry["reasons"]), entry
+    t = report["tatbestand"]
+    (from_document,) = t["laut_unterlagen"]
+    assert (from_document["key"], from_document["value"]) == ("betriebsrat", stated)
+    assert from_document["source"] == "Unterlage (S. 1)"
+    clients = [e for e in t["unstreitig"] + t["streitig"] if e["key"] == "betriebsrat"]
+    assert [e["value"] for e in clients] == [told]
     assert "betriebsrat" in {w["issue"] for w in report["wuerdigung"]}
     analysis = "\n".join(r.text for r in recording.records if "Anhörung des Betriebsrats" in r.text)
-    assert "betriebsrat | sicher | Unterlage | Laut Kündigungsschreiben" in analysis
-    assert "betriebsrat | sicher | Person | Ja, erst drei Tage vorher informiert" in analysis
+    assert f"betriebsrat | sicher | Unterlage | {stated}" in analysis
+    assert f"betriebsrat | sicher | Person | {told}" in analysis
+    text = "\n".join(str(b[1]) for b in blocks(report, "pseudonymised"))
+    assert "Laut Unterlagen" in text
+    assert stated in text
 
 
 def test_deadline_is_computed_in_code(client: TestClient, auth: Auth, reported: Invite) -> None:
