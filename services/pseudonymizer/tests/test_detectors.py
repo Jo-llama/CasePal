@@ -51,6 +51,16 @@ def test_german_identifiers(
 
 
 @pytest.mark.slow
+def test_a_postcode_does_not_reach_across_a_line_break(presidio: PresidioDetector) -> None:
+    # Payslip (live rehearsal): "40817⏎Eintritt" was read as postcode and town, and the start
+    # date lost its label.
+    found = _found(presidio, "Personalnummer 40817\nEintritt 01.03.2019\n12345 Musterstadt")
+    assert ("40817", EntityType.PERSONALNUMMER) in found
+    assert ("12345 Musterstadt", EntityType.ADDRESS) in found
+    assert not any("Eintritt" in surface for surface, _ in found)
+
+
+@pytest.mark.slow
 def test_dates_are_not_swallowed(presidio: PresidioDetector) -> None:
     text = "Herr Ommerborn hat mir am 3. November 2026 die Kündigung übergeben."
     for surface, _ in _found(presidio, text):

@@ -61,6 +61,9 @@ def test_date_of_birth_becomes_age(text: str, expected: str) -> None:
         ("21079 Hamburg", False),
         # e-mail header labels in printed mails (NER tags them once the names are tokens)
         ("SV-Nummer", True),
+        # payslip lines (NER took "Gesamtbrutto" for a name)
+        ("Gesamtbrutto", True),
+        ("Gesamtnetto", True),
         ("Cc", True),
         ("Bcc", True),
         ("Betreff", True),

@@ -79,6 +79,9 @@ keep_terms:
   - Steueridentifikationsnummer
   - Sozialversicherungsnummer
   - SV-Nummer
+  # payslip lines
+  - Gesamtbrutto
+  - Gesamtnetto
   - IBAN
   - Personalnummer
   - Kennzeichen

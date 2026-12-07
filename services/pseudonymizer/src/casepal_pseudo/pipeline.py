@@ -8,7 +8,9 @@
 6. Register new entities in the vault, then match the dictionary again so further mentions in
    the same text (e.g. a first word of a company name) are caught too.
 7. Merge overlapping spans (dictionary first, then longer, then higher score) and replace.
-8. Second scan: dictionary + every detector on the result. Any hit outside pseudonym tokens →
+8. Second scan: dictionary + every detector on the result, with the tokens' counter digits
+   masked so they cannot join a neighbouring number. A hit reaching into a token is judged by
+   the part outside it. Any hit outside pseudonym tokens that is not kept →
    FailClosed(residual_pii). Detector unavailable → FailClosed(detector_unavailable).
 9. Seal the result with a receipt (VerifiedPseudonymisedText). ``redactions`` lists every replaced
    or generalised range in *input* offsets (NFC text), for redacting document images.
@@ -16,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -82,6 +85,21 @@ def _merge_ranges(ranges: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], .
 
 def _token_ranges(text: str) -> list[tuple[int, int]]:
     return [(m.start(), m.end()) for m in TOKEN_PATTERN.finditer(text)]
+
+
+def _mask_token_digits(text: str) -> str:
+    """Same length, with the counter digits of each token replaced: they are CasePal's own and
+    must not join a neighbouring date or number into something that reads as a phone number."""
+    return TOKEN_PATTERN.sub(lambda m: re.sub(r"\d", "X", m.group()), text)
+
+
+def _outside(text: str, start: int, end: int, tokens: Sequence[tuple[int, int]]) -> str:
+    """``text[start:end]`` with every part that lies inside a token blanked out."""
+    chars = list(text[start:end])
+    for a, b in tokens:
+        for i in range(max(a, start), min(b, end)):
+            chars[i - start] = " "
+    return "".join(chars)
 
 
 class Pseudonymiser:
@@ -235,11 +253,15 @@ class Pseudonymiser:
         for m in self._vault.match(case_id, text):
             if outside_tokens(m.start, m.end):
                 findings.append(Finding("dictionary", m.start, m.end, "dictionary"))
-        detected = self._detect_all(text)
+        scan = _mask_token_digits(text)
+        detected = self._detect_all(scan)
         if isinstance(detected, FailClosed):
             return detected
-        for s in self._relevant(text, detected):
-            if outside_tokens(s.start, s.end):
+        for s in self._relevant(scan, detected):
+            # A span reaching into a token is judged by what lies outside it ("8] 01.03.2019").
+            if outside_tokens(s.start, s.end) and not self._keep.keeps(
+                _outside(scan, s.start, s.end, tokens)
+            ):
                 assert s.entity_type is not None  # noqa: S101
                 findings.append(Finding(s.entity_type.value, s.start, s.end, s.detector))
         if findings:
