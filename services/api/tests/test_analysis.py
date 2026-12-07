@@ -284,17 +284,33 @@ def test_a_documents_statements_are_listed_apart_and_reach_the_analysis_with_the
     _add_facts(services, receipts, session.case_id, betriebsrat=told)
     stated = "Laut Kündigungsschreiben: ordnungsgemäß angehört"
     sealed = receipts.seal_pseudonymised(stated, session.case_id)
+    earlier = receipts.seal_pseudonymised("Laut Seite 1: Betriebsrat beteiligt", session.case_id)
     with services.sessions.begin() as s:
+        current = Fact(
+            case_id=session.case_id,
+            key="betriebsrat",
+            value=sealed.text,
+            value_provenance="pseudonymised",
+            value_receipt=sealed.receipt,
+            certainty="sicher",
+            source_kind="document",
+            source_page=1,
+        )
+        s.add(current)
+        s.flush()
+        # the document's earlier reading, replaced by its later one: not the client changing
+        # their account, so it does not make the client's fact disputed
         s.add(
             Fact(
                 case_id=session.case_id,
                 key="betriebsrat",
-                value=sealed.text,
+                value=earlier.text,
                 value_provenance="pseudonymised",
-                value_receipt=sealed.receipt,
+                value_receipt=earlier.receipt,
                 certainty="sicher",
                 source_kind="document",
                 source_page=1,
+                superseded_by=current.id,
             )
         )
     _confirm(client)
@@ -303,8 +319,8 @@ def test_a_documents_statements_are_listed_apart_and_reach_the_analysis_with_the
     (from_document,) = t["laut_unterlagen"]
     assert (from_document["key"], from_document["value"]) == ("betriebsrat", stated)
     assert from_document["source"] == "Unterlage (S. 1)"
-    clients = [e for e in t["unstreitig"] + t["streitig"] if e["key"] == "betriebsrat"]
-    assert [e["value"] for e in clients] == [told]
+    (clients,) = [e for e in t["unstreitig"] if e["key"] == "betriebsrat"]
+    assert clients["value"] == told
     assert "betriebsrat" in {w["issue"] for w in report["wuerdigung"]}
     analysis = "\n".join(r.text for r in recording.records if "Anhörung des Betriebsrats" in r.text)
     assert f"betriebsrat | sicher | Unterlage | {stated}" in analysis

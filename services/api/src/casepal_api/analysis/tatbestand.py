@@ -100,6 +100,10 @@ def build(
         if f.key in EMPLOYER_POSITION_KEYS:
             entry.reasons.append("Darstellung des Arbeitgebers (laut Mandant), streitig")
         for old in superseded:
+            # the client changing their account (conversation vs. correction); a document's
+            # earlier reading is not the client's account
+            if old.source_kind == "document":
+                continue
             if old.key == f.key and old.source_kind != f.source_kind and old.value != f.value:
                 entry.reasons.append(f"abweichend: {_source(old)}: {old.value}")
                 break
