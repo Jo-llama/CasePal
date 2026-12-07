@@ -38,6 +38,13 @@ Status: accepted (2026-11-24)
   - the watermark is saved only after a complete run, so a capped or partial run, or a source
     that fails after retries, repeats next time;
   - NeuRIS re-lists the last 180 days on every run, because decisions are published late.
+  - the same decision from two sources is kept once (added 2026-12-07). The source filters
+    above keep NeuRIS and Open Legal Data apart, but Open Legal Data does not always mark a
+    federal decision as such. Decisions are therefore matched by ECLI (case-insensitive) when
+    they are ingested, and `SOURCE_PRECEDENCE` (NeuRIS before Open Legal Data) decides which
+    copy stays: a lower-ranked copy is skipped, or removed if it was indexed earlier, and
+    counted as `duplicate_documents` in the run stats. Decisions without an ECLI, common in
+    Open Legal Data, are not matched.
   - The run is scheduled nightly (procrastinate periodic task, queue `legal`, one run at a time)
     and can be started with `python -m casepal_legal ingest`.
 - **Embeddings go through the LLM wrapper** as `PublicLegalText` (scope `public`), so the leak
