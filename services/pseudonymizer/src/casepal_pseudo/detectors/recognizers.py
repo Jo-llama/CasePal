@@ -121,7 +121,8 @@ def german_recognizers() -> list[EntityRecognizer]:
         _pattern(
             EntityType.ADDRESS,
             "plz_ort",
-            rf"\b\d{{5}}\s+[{_UPPER}][{_LOWER}]+(?:[\s-][{_UPPER}][{_LOWER}]+)?\b",
+            # Postcode and town stand on one line: never across a line break ("40817⏎Eintritt").
+            rf"\b\d{{5}}[ \t]+[{_UPPER}][{_LOWER}]+(?:[ \t-][{_UPPER}][{_LOWER}]+)?\b",
             0.6,
             ["plz", "wohne", "adresse"],
         ),

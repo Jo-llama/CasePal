@@ -102,6 +102,54 @@ def test_second_scan_residual_fails_closed(make_pseudonymiser: PseudonymiserFact
     assert not hasattr(finding, "text")
 
 
+# A phone recogniser that, like Presidio's, reads any long run of digits, dots and brackets.
+_PHONE_LIKE = r"[\d\]][\d\] .]{8,}\d"
+
+
+def test_a_tokens_digits_do_not_join_a_date_into_a_phone_number(
+    make_pseudonymiser: PseudonymiserFactory,
+) -> None:
+    # Live rehearsal: "Personalnummer [ADRESSE_8] 01.03.2019" — the second scan read
+    # "8] 01.03.2019" as a phone number and the payslip was held back.
+    for text, expected in [
+        (
+            "Personalnummer 40817 Eintritt 01.03.2019",
+            "Personalnummer [ADRESSE_1] Eintritt 01.03.2019",
+        ),
+        ("Personalnummer 40817 01.03.2019", "Personalnummer [ADRESSE_1] 01.03.2019"),
+    ]:
+        phone = RegexDetector(_PHONE_LIKE, entity=EntityType.PHONE, name="phone", from_call=2)
+        p = make_pseudonymiser([RegexDetector(r"40817", entity=EntityType.ADDRESS), phone])
+        out = p.pseudonymise(CASE, text)
+        assert isinstance(out, Accepted)
+        assert out.text == expected
+
+
+def test_a_finding_that_reaches_into_a_token_is_judged_by_what_lies_outside(
+    make_pseudonymiser: PseudonymiserFactory,
+) -> None:
+    # A detector whose span starts inside the token: only the date outside it remains.
+    glued = RegexDetector(r"_.\] \d\d\.\d\d\.\d{4}", entity=EntityType.PHONE, name="g", from_call=2)
+    p = make_pseudonymiser([RegexDetector(r"Quintenbrink"), glued])
+    assert isinstance(p.pseudonymise(CASE, "Quintenbrink 01.03.2019"), Accepted)
+    # ... but a real number next to a token still fails closed.
+    glued = RegexDetector(r"_.\] [\d ]+", entity=EntityType.PHONE, name="g", from_call=2)
+    p = make_pseudonymiser([RegexDetector(r"Quintenbrink"), glued])
+    out = p.pseudonymise(CASE, "Quintenbrink 0151 98765432")
+    assert isinstance(out, FailClosed)
+    assert out.reason == "residual_pii"
+
+
+def test_a_phone_number_after_a_token_still_fails_closed(
+    make_pseudonymiser: PseudonymiserFactory,
+) -> None:
+    phone = RegexDetector(_PHONE_LIKE, entity=EntityType.PHONE, name="phone", from_call=2)
+    p = make_pseudonymiser([RegexDetector(r"Quintenbrink"), phone])
+    out = p.pseudonymise(CASE, "Quintenbrink 0151 98765432")
+    assert isinstance(out, FailClosed)
+    assert out.reason == "residual_pii"
+
+
 def test_vault_failure_fails_closed(
     make_pseudonymiser: PseudonymiserFactory,
     vault_store: VaultStore,
