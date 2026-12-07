@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -75,6 +76,14 @@ def test_triggers(
     keys = _keys(catalogue, facts)
     assert expected <= keys
     assert not (absent & keys)
+
+
+def test_stichtag_comes_from_the_configured_fact(catalogue: IssueCatalogue) -> None:
+    assert catalogue.stichtag_label == "Zugang der Kündigung"
+    received = {"zugang_datum": ["03.11.2026, persönlich übergeben"]}
+    assert catalogue.stichtag(received) == date(2026, 11, 3)
+    assert catalogue.stichtag({}) is None
+    assert catalogue.stichtag({"zugang_datum": ["weiß ich nicht mehr"]}) is None
 
 
 def test_every_norm_reference_parses(catalogue: IssueCatalogue) -> None:

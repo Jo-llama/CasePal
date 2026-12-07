@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from casepal_api.analysis.render import blocks
 from casepal_api.auth import StaffRole
 from casepal_api.db import Fact
 from casepal_api.services import Services
@@ -46,10 +47,19 @@ FACTS = {
 REAL_NAMES = ["Detlef Ommerborn", "Jolanthe Brückner-Hasselbach", "Ommerborn"]
 
 
-def _add_facts(services: Services, receipts: ReceiptKey, case_id: str, **override: str) -> None:
+def _add_facts(
+    services: Services,
+    receipts: ReceiptKey,
+    case_id: str,
+    *,
+    skip: tuple[str, ...] = (),
+    **override: str,
+) -> None:
     sessions: sessionmaker[Session] = services.sessions
     with sessions.begin() as s:
         for key, (value, certainty) in FACTS.items():
+            if key in skip:
+                continue
             value = override.get(key, value)
             sealed = receipts.seal_pseudonymised(value, case_id)
             s.add(
@@ -113,6 +123,70 @@ def test_confirmation_produces_a_report(client: TestClient, auth: Auth, reported
     assert any(s["citation"] == "§ 4 KSchG" and s["version_date"] for s in report["quellen"])
     assert report["nicht_abgedeckt"]
     assert "Landesrecht" in report["nicht_abgedeckt"][0]
+
+
+def _statute_flags(report: Any, law: str) -> list[str | None]:
+    return [
+        s.get("fassung")
+        for s in report["quellen"]
+        if s["kind"] == "statute" and s["citation"].endswith(f" {law}")
+    ]
+
+
+def _fassung_gaps(report: Any) -> list[dict[str, str]]:
+    return [g for g in report["luecken"] if g["kind"].startswith(("fassung_", "stichtag_"))]
+
+
+def test_a_law_amended_shortly_before_the_stichtag_is_flagged(
+    client: TestClient, auth: Auth, reported: Invite
+) -> None:
+    # The index holds today's version only. BGB: latest amending law of 23.07.2026, less than
+    # 24 months before the Zugang (03.11.2026); it may have taken effect only afterwards.
+    _, report = _report(client, auth, reported.case_id)
+    assert report["stichtag"] == {"label": "Zugang der Kündigung", "date": "2026-11-03"}
+    bgb = _statute_flags(report, "BGB")
+    assert bgb
+    assert set(bgb) == {"kurz_vor_stichtag"}
+    kschg = _statute_flags(report, "KSchG")
+    assert kschg
+    assert set(kschg) == {None}  # last amended 2021
+    gaps = _fassung_gaps(report)
+    laws = [g["text"].split(":")[0] for g in gaps]
+    assert len(laws) == len(set(laws))  # one gap per law, however many § were cited
+    (bgb_gap,) = [g for g in gaps if g["text"].startswith("BGB:")]
+    assert bgb_gap["kind"] == "fassung_kurz_vor_stichtag"
+    assert "23.07.2026" in bgb_gap["text"]
+    assert "03.11.2026" in bgb_gap["text"]
+    assert "Inkrafttreten" in bgb_gap["text"]
+    assert not [g for g in gaps if g["text"].startswith("KSchG:")]
+    shown = [text for kind, text in blocks(report, "pseudonymised") if "§ 623 BGB" in text]
+    assert any("Fassung zum Stichtag prüfen" in text for text in shown)
+
+
+def test_a_law_amended_after_the_stichtag_is_flagged(
+    client: TestClient, auth: Auth, session: Invite, services: Services, receipts: ReceiptKey
+) -> None:
+    _add_facts(services, receipts, session.case_id, zugang_datum="04.05.2026, per Post")
+    _confirm(client)
+    _, report = _report(client, auth, session.case_id)
+    assert report["stichtag"]["date"] == "2026-05-04"
+    assert set(_statute_flags(report, "BGB")) == {"nach_stichtag"}
+    (bgb_gap,) = [g for g in _fassung_gaps(report) if g["text"].startswith("BGB:")]
+    assert bgb_gap["kind"] == "fassung_nach_stichtag"
+    assert "nach dem Stichtag" in bgb_gap["text"]
+
+
+def test_without_a_stichtag_the_versions_are_reported_as_unchecked(
+    client: TestClient, auth: Auth, session: Invite, services: Services, receipts: ReceiptKey
+) -> None:
+    _add_facts(services, receipts, session.case_id, skip=("zugang_datum",))
+    _confirm(client)
+    _, report = _report(client, auth, session.case_id)
+    assert report["stichtag"] == {"label": "Zugang der Kündigung", "date": None}
+    assert {s.get("fassung") for s in report["quellen"]} == {None}
+    (gap,) = _fassung_gaps(report)
+    assert gap["kind"] == "stichtag_unbekannt"
+    assert "nicht geprüft" in gap["text"]
 
 
 def test_tatbestand_is_chronological_and_separates_disputed(

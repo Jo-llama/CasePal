@@ -26,6 +26,19 @@ Status: accepted (2026-11-24)
   6. **Computed in code:** the Tatbestand (chronological, undisputed separated from disputed or
      unclear facts, the client's questions listed apart), the deadlines (ADR-0012), risks, gaps
      and the "not covered" list.
+- **Fassung check against the Stichtag (added 2026-12-06):** the index holds only the current
+  version of each law (ADR-0020), but a case may need the law as it stood on an earlier date. The
+  catalogue names the fact that gives that date (`stichtag`, for Kündigung: `zugang_datum`).
+  Code (`casepal_legal.fassung`, never the model) compares each cited law's Stand with it:
+  - **after the Stichtag:** the law changed since; the text may differ;
+  - **up to 24 months before:** GII's Stand is the date of the latest *amending law*, not the
+    date it took effect, so the amendment may have taken effect only after the Stichtag;
+  - **no parseable Stand, or no Stichtag recorded:** reported as not checked, never passed
+    silently.
+
+  Flagged laws are marked "Fassung zum Stichtag prüfen" in the sources and get one gap each. The
+  Stand applies to the whole law, not a single §, so a flag means "may differ", and the lawyer
+  checks the version. It does not supply the old text.
 - **Public legal text in case prompts (change to ADR-0002):**
   - Where it is allowed: `LLMClient` accepts `PublicLegalText` in chat messages only for purposes
     listed in `PUBLIC_SOURCE_PURPOSES` (`analysis_issue`), and only with a valid receipt and scope

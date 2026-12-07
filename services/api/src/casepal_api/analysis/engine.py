@@ -47,6 +47,7 @@ from casepal_core.sealed import restore
 from casepal_legal.catalogue import Issue, IssueCatalogue, Selected
 from casepal_legal.citations import CitationVerifier
 from casepal_legal.deadlines import Deadline
+from casepal_legal.fassung import NEAR_MONTHS, Fassung, classify
 from casepal_legal.index.base import SearchFilters
 from casepal_legal.model import IndexedChunk, law_key, section_key
 from casepal_legal.retrieve import CaseSources, Retriever, SealedSource
@@ -277,6 +278,13 @@ class AnalysisEngine:
 
         today = self._clock().date()
         deadlines = compute_deadlines(case, facts, today, [s.issue.key for s in selected])
+        quellen = self._source_list(all_sources.values())
+        stichtag = catalogue.stichtag(by_key)
+        fassung_gaps = (
+            _check_fassung(quellen, stichtag, catalogue.stichtag_label)
+            if catalogue.stichtag_fact
+            else []
+        )
         return {
             "version": REPORT_VERSION,
             "meta": self._meta(case, template, catalogue, facts, confirmed),
@@ -285,8 +293,17 @@ class AnalysisEngine:
             "wuerdigung": assessments,
             "fristen": [d.as_dict() for d in deadlines],
             "risiken": self._risks(selected, deadlines, by_key),
-            "luecken": self._gaps(template, facts, confirmed, extra, assessments, excluded_total),
-            "quellen": self._source_list(all_sources.values()),
+            "luecken": self._gaps(template, facts, confirmed, extra, assessments, excluded_total)
+            + fassung_gaps,
+            "stichtag": (
+                {
+                    "label": catalogue.stichtag_label,
+                    "date": stichtag.isoformat() if stichtag else None,
+                }
+                if catalogue.stichtag_fact
+                else None
+            ),
+            "quellen": quellen,
             "nicht_abgedeckt": list(NOT_COVERED),
             "hinweise": list(NOTICES),
             "dokumente": extra["documents"],
@@ -620,6 +637,7 @@ class AnalysisEngine:
                     "chunk_ids": sorted(c.id for c in members),
                     "kind": first.kind,
                     "citation": f"{section} {first.law}" if statute else first.citation,
+                    "law": first.law if statute else None,
                     "title": first.heading if statute else first.title,
                     "url": first.url,
                     "version_date": first.version_date.isoformat() if first.version_date else None,
@@ -631,6 +649,59 @@ class AnalysisEngine:
                 }
             )
         return sorted(out, key=_source_order)
+
+
+def _de(day: date) -> str:
+    return day.strftime("%d.%m.%Y")
+
+
+def _check_fassung(
+    quellen: list[dict[str, Any]], stichtag: date | None, label: str
+) -> list[dict[str, str]]:
+    """Mark statute sources whose indexed version may not be the one in force on the Stichtag.
+
+    In code, not by the model (ADR-0021): the index holds only the current version of each law,
+    and GII's Stand is the date of the latest amending law for the whole law. Sets ``fassung``
+    on every source and returns one gap per affected law.
+    """
+    for entry in quellen:
+        entry["fassung"] = None
+    statutes = [e for e in quellen if e["kind"] == "statute"]
+    if not statutes:
+        return []
+    if stichtag is None:
+        return [
+            {
+                "kind": "stichtag_unbekannt",
+                "text": f"Stichtag ({label}) nicht erfasst: Fassung der zitierten Gesetze nicht "
+                "geprüft. Der Index enthält nur die aktuelle Fassung.",
+            }
+        ]
+    gaps: dict[str, dict[str, str]] = {}
+    for entry in statutes:
+        stand = date.fromisoformat(entry["version_date"]) if entry["version_date"] else None
+        found = classify(stand, stichtag)
+        entry["fassung"] = found.value if found else None
+        law = str(entry["law"])
+        if found is None or law in gaps:
+            continue
+        when = f"{label} am {_de(stichtag)}"
+        if stand is None:
+            text = f"{law}: Stand unbekannt – Fassung zum Stichtag ({when}) prüfen."
+        elif found is Fassung.NACH_STICHTAG:
+            text = (
+                f"{law}: Stand {_de(stand)} (letztes Änderungsgesetz) liegt nach dem Stichtag "
+                f"({when}). Die zitierten Vorschriften können sich seitdem geändert haben – "
+                "Fassung zum Stichtag prüfen."
+            )
+        else:
+            text = (
+                f"{law}: letztes Änderungsgesetz vom {_de(stand)}, weniger als {NEAR_MONTHS} "
+                f"Monate vor dem Stichtag ({when}). Inkrafttreten der Änderung prüfen – Fassung "
+                "zum Stichtag prüfen."
+            )
+        gaps[law] = {"kind": f"fassung_{found.value}", "text": text}
+    return list(gaps.values())
 
 
 def _source_order(entry: Mapping[str, Any]) -> tuple[bool, str, int, str]:
