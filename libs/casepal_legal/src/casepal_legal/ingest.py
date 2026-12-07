@@ -7,6 +7,10 @@
   run with status ``source_unavailable``; the previous watermark stays, the next run repeats.
 * A run that stops at the document cap stores the adapter's resume cursor (``Resumable``) so the
   next run goes on instead of starting over; a manual run with ``limit`` leaves the cursor alone.
+* The same decision can come from more than one source (an OLDP copy of a BAG decision). Decisions
+  are matched by ECLI; the source earlier in SOURCE_PRECEDENCE keeps it: a lower-ranked copy
+  is skipped (and removed if it was indexed before), a higher-ranked one replaces earlier copies.
+  Decisions without an ECLI are not matched.
 * Embedding inputs are public legal text, sealed as ``PublicLegalText`` (scope ``public``).
 """
 
@@ -26,10 +30,18 @@ from casepal_core.sealed import ReceiptKey
 from casepal_legal.adapters.base import Adapter, Resumable
 from casepal_legal.http import SourceUnavailable
 from casepal_legal.index.base import SearchIndex
-from casepal_legal.model import IndexedChunk, build_chunks
+from casepal_legal.model import IndexedChunk, Kind, LegalDocument, SourceId, build_chunks
 from casepal_llm import LLMClient
 
 _log = get_logger("legal.ingest")
+
+# Which source keeps a decision that several sources publish: the official one first.
+SOURCE_PRECEDENCE: tuple[SourceId, ...] = (SourceId.NEURIS, SourceId.OLDP)
+
+
+def _rank(source: str) -> int:
+    ranks = [s.value for s in SOURCE_PRECEDENCE]
+    return ranks.index(source) if source in ranks else len(ranks)
 
 
 class LegalEmbedder:
@@ -65,6 +77,7 @@ class IngestStats:
     chunks_embedded: int = 0
     chunks_deleted: int = 0
     failed_documents: int = 0
+    duplicate_documents: int = 0  # kept from a higher-ranked source instead
     duration_ms: int = 0
 
 
@@ -172,7 +185,7 @@ class Ingestor:
             adapter.resume_from(resume)
         try:
             async for doc in adapter.documents(since=since, limit=limit):
-                await self._apply(build_chunks(doc), doc.key, stats)
+                await self._apply(doc, stats)
         except SourceUnavailable as exc:
             stats.status = "source_unavailable"
             _log.error("legal.ingest.source_unavailable", source=source, reason=exc.reason)
@@ -188,13 +201,26 @@ class Ingestor:
         await self._finish(stats, watermark, started, resume)
         return stats
 
-    async def _apply(self, chunks: list[IndexedChunk], doc_key: str, stats: IngestStats) -> None:
+    async def _apply(self, doc: LegalDocument, stats: IngestStats) -> None:
         stats.documents += 1
-        existing = await self._index.chunk_hashes(doc_key)
+        existing = await self._index.chunk_hashes(doc.key)
+        chunks = build_chunks(doc)
+        replaced: list[str] = []
+        duplicate = False
+        if doc.kind is Kind.DECISION and doc.ecli:
+            copies = [c for c in await self._index.decisions(ecli=doc.ecli) if c.doc_key != doc.key]
+            own = _rank(doc.source.value)
+            if any(_rank(c.source) < own for c in copies):
+                duplicate = True
+                stats.duplicate_documents += 1
+                chunks = []  # a better source has it; drop any copy indexed before
+            else:
+                replaced = [c.id for c in copies if _rank(c.source) > own]
         changed = [c for c in chunks if existing.get(c.id) != c.content_hash]
-        stale = sorted(set(existing) - {c.id for c in chunks})
+        stale = sorted((set(existing) - {c.id for c in chunks}) | set(replaced))
         if not changed and not stale:
-            stats.unchanged_documents += 1
+            if not duplicate:
+                stats.unchanged_documents += 1
             return
         if changed:
             embedded = await self._embedder.embed(changed)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -23,6 +23,7 @@ from casepal_legal.config import GiiConfig, NeurisConfig, OldpConfig
 from casepal_legal.http import PoliteClient
 from casepal_legal.index.memory import MemoryIndex
 from casepal_legal.ingest import Ingestor, LegalEmbedder, MemoryStateStore, SourceState
+from casepal_legal.model import ChunkDraft, Kind, LegalDocument, SourceId
 from casepal_llm.interceptor import RecordingBackend
 from casepal_llm.testing import WireEmbeddingRequest
 from conftest import NoSleep
@@ -167,3 +168,94 @@ async def test_stub_source_is_reported_not_available(
     assert stats.status == "not_available"
     assert stats.documents == 0
     assert (await state.get("eurlex")).last_status == "not_available"  # type: ignore[union-attr]
+
+
+# --- the same decision from two sources (deduplicated by ECLI) ------------------------------
+
+
+class _ListAdapter:
+    """Yields fixed documents; stands in for a real source in the duplicate tests."""
+
+    def __init__(self, source: SourceId, docs: list[LegalDocument]) -> None:
+        self.source = source
+        self._docs = docs
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    async def documents(
+        self, *, since: str | None, limit: int | None
+    ) -> AsyncIterator[LegalDocument]:
+        for doc in self._docs:
+            yield doc
+
+    @property
+    def watermark(self) -> str | None:
+        return None
+
+    @property
+    def failures(self) -> int:
+        return 0
+
+
+_ECLI = "ECLI:DE:BAG:2099:010199.U.9AZR999.98.0"  # synthetic
+
+
+def _decision(source: SourceId, key: str, ecli: str | None) -> LegalDocument:
+    return LegalDocument(
+        key=f"{source.value}:{key}",
+        source=source,
+        kind=Kind.DECISION,
+        title="Synthetische Entscheidung",
+        url=f"https://example.invalid/{key}",
+        licence="test",
+        ecli=ecli,
+        court="BAG",
+        file_numbers=("9 AZR 999/98",),
+        chunks=(ChunkDraft("leitsatz", "BAG – 9 AZR 999/98", "Synthetischer Leitsatz."),),
+    )
+
+
+async def test_a_decision_already_indexed_from_neuris_is_skipped_from_oldp(
+    ingestor: Ingestor, index: MemoryIndex
+) -> None:
+    await ingestor.run(_ListAdapter(SourceId.NEURIS, [_decision(SourceId.NEURIS, "A", _ECLI)]))
+    copy = _decision(SourceId.OLDP, "1", _ECLI.lower())  # ECLIs compare case-insensitively
+    stats = await ingestor.run(_ListAdapter(SourceId.OLDP, [copy]))
+    assert stats.documents == 1
+    assert stats.duplicate_documents == 1
+    assert stats.chunks_written == 0
+    assert stats.unchanged_documents == 0
+    assert await index.counts() == {"neuris": 1}
+
+
+async def test_the_official_source_replaces_an_earlier_copy(
+    ingestor: Ingestor, index: MemoryIndex
+) -> None:
+    await ingestor.run(_ListAdapter(SourceId.OLDP, [_decision(SourceId.OLDP, "1", _ECLI)]))
+    assert await index.counts() == {"oldp": 1}
+    stats = await ingestor.run(
+        _ListAdapter(SourceId.NEURIS, [_decision(SourceId.NEURIS, "A", _ECLI)])
+    )
+    assert stats.duplicate_documents == 0
+    assert stats.chunks_deleted == 1  # the OLDP copy
+    assert await index.counts() == {"neuris": 1}
+    again = await ingestor.run(_ListAdapter(SourceId.OLDP, [_decision(SourceId.OLDP, "1", _ECLI)]))
+    assert again.duplicate_documents == 1
+    assert await index.counts() == {"neuris": 1}
+
+
+async def test_decisions_without_a_shared_ecli_are_all_kept(
+    ingestor: Ingestor, index: MemoryIndex
+) -> None:
+    await ingestor.run(_ListAdapter(SourceId.NEURIS, [_decision(SourceId.NEURIS, "A", _ECLI)]))
+    other = _ECLI.replace("9AZR999", "9AZR998")
+    stats = await ingestor.run(
+        _ListAdapter(
+            SourceId.OLDP,
+            [_decision(SourceId.OLDP, "1", None), _decision(SourceId.OLDP, "2", other)],
+        )
+    )
+    assert stats.duplicate_documents == 0
+    assert await index.counts() == {"neuris": 1, "oldp": 2}
