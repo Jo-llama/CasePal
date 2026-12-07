@@ -61,6 +61,27 @@ def test_a_postcode_does_not_reach_across_a_line_break(presidio: PresidioDetecto
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Unterschrieben von Frau Bramsiepe, Teamleiterin Personal.", "Bramsiepe"),
+        ("Sehr geehrter Herr Ostermeier,", "Ostermeier"),
+        ("bei Herrn Dr. Ostermeier", "Ostermeier"),
+        ("i. A. Hiltrud Bramsiepe\nTeamleiterin Personal", "Hiltrud Bramsiepe"),
+        ("i.V. Wendelin Ostermeier", "Wendelin Ostermeier"),
+        ("ppa. Hiltrud Bramsiepe-Ostermeier", "Hiltrud Bramsiepe-Ostermeier"),
+    ],
+)
+def test_a_name_after_a_form_of_address_or_signing_clause(
+    presidio: PresidioDetector, text: str, name: str
+) -> None:
+    # Whatever NER makes of the context; a wider NER span ("Frau Bramsiepe") may cover it.
+    spans = [s for s, entity in _found(presidio, text) if entity is EntityType.PERSON]
+    assert any(name in s for s in spans), spans
+    assert not any("Teamleiterin" in s for s in spans), "a name ends at the line break"
+
+
+@pytest.mark.slow
 def test_dates_are_not_swallowed(presidio: PresidioDetector) -> None:
     text = "Herr Ommerborn hat mir am 3. November 2026 die Kündigung übergeben."
     for surface, _ in _found(presidio, text):
@@ -133,3 +154,51 @@ def test_printed_mail_header_passes_the_second_scan(
         assert value not in out.text
     assert "04.12.2026 18:42" in out.text
     assert "Cc:" in out.text
+
+
+@pytest.mark.slow
+def test_a_form_of_address_without_a_name_is_not_a_person(presidio: PresidioDetector) -> None:
+    text = (
+        "Sehr geehrte Damen und Herren, die Frau des Kollegen und Herr im Haus. "
+        "Sie schrieb, dass Herrn Ostermeiers Entscheidung endgültig sei."
+    )
+    names = {s for s, entity in _found(presidio, text) if entity is EntityType.PERSON}
+    unwanted = ("Herren", "Kollegen", "Haus", "des", "im", "Entscheidung")
+    assert not any(w in s for s in names for w in unwanted), names
+    # where the name ends the phrase, first name and surname are taken together
+    found = _found(presidio, "Anschrift: Frau Hiltrud Bramsiepe, Hafenweg 3")
+    assert any("Hiltrud Bramsiepe" in s for s, e in found if e is EntityType.PERSON), found
+
+
+@pytest.mark.slow
+def test_the_signature_of_a_letter_is_pseudonymised(
+    presidio: PresidioDetector, vault_store: Any, receipts: Any
+) -> None:
+    """Rehearsal: in the OCR text of the dismissal letter NER missed "i. A. Claudia Sommer" and
+    the bare surname above it, and "personal@…" in the letterhead turned "Personal" into an
+    e-mail token. Synthetic data."""
+    from casepal_core.pii import Accepted
+    from casepal_pseudo.config import load_generalisation, load_keep_policy
+    from casepal_pseudo.pipeline import Pseudonymiser
+
+    text = (
+        "Quellwind Logistik Nord GmbH\n"
+        "Hafenweg 12 · 21079 Hamburg · personal@quellwind-logistik.example\n"
+        "Kündigung Ihres Arbeitsverhältnisses\n"
+        "hiermit kündigen wir das mit Ihnen bestehende Arbeitsverhältnis ordentlich.\n"
+        "Arbeitsmittel (Transponder, Sicherheitsschuhe) geben Sie bitte am letzten Arbeitstag ab.\n"
+        "Für Ihren weiteren beruflichen Weg wünschen wir Ihnen alles Gute.\n"
+        "Mit freundlichen Grüßen\n"
+        "Bramsiepe\n"
+        "i. A. Hiltrud Bramsiepe\n"
+        "Teamleiterin Personal\n"
+    )
+    pseudo = Pseudonymiser(
+        [presidio], vault_store, receipts, load_keep_policy(), load_generalisation()
+    )
+    out = pseudo.pseudonymise("case-letter", text)
+    assert isinstance(out, Accepted), out
+    assert "Bramsiepe" not in out.text
+    assert "Hiltrud" not in out.text
+    assert "Teamleiterin Personal" in out.text
+    assert "i. A. [PERSON_" in out.text

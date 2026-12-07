@@ -46,6 +46,7 @@ RECORDING = REPO / "services/pseudonymizer/recordings/azure_pii_corpus.json"
 
 LETTER_LINES = [
     "Quellwind Logistik Nord GmbH - www.quellwind-logistik.example",
+    "Personalabteilung: personal@quellwind-logistik.example",
     "Frau Jolanthe Brückner-Hasselbach",
     "Fliederweg 17a, 21079 Hamburg",
     "Personalnummer: P-47110815",
@@ -55,6 +56,12 @@ LETTER_LINES = [
     "Ihr Gehalt wird bis dahin auf DE89 3704 0044 0532 0130 00 überwiesen.",
     "Hamburg, den 31.10.2026",
     "Detlef Ommerborn, Niederlassungsleitung",
+    # The signature, as on the rehearsal's dismissal letter: NER missed it in context, and the
+    # role mailbox above turned "Personal" into an e-mail token.
+    "Mit freundlichen Grüßen",
+    "Bramsiepe",
+    "i. A. Hiltrud Bramsiepe",
+    "Teamleiterin Personal",
 ]
 # Words that must be blacked out on the image (each appears on the letter).
 MUST_BE_BLACK = [
@@ -68,7 +75,12 @@ MUST_BE_BLACK = [
     "rieke.vandersee@quellwind-logistik.example",
     "DE89",
     "Ommerborn,",
+    "personal@quellwind-logistik.example",
+    "Hiltrud",
+    "Bramsiepe",
 ]
+# Words that must stay readable on the image.
+MUST_STAY = ["31.01.2027.", "Teamleiterin", "Personal"]
 
 
 def make_pdf(lines: list[str]) -> bytes:
@@ -89,7 +101,7 @@ def planted_values() -> list[str]:
             out += ["Fliederweg 17a", "21079"]
         else:
             out.append(item["value"])
-    return [*out, "rieke.vandersee@quellwind-logistik.example"]
+    return [*out, "rieke.vandersee@quellwind-logistik.example", "Hiltrud", "Bramsiepe"]
 
 
 @dataclass
@@ -154,7 +166,7 @@ async def test_letter_does_not_leak(
 
     # 1. Page text: no planted value; legal facts kept.
     assert find_leaks([("page", page.content.text)], planted) == []
-    for fact in ("31.01.2027", "31.10.2026", "ordentlich", "Hamburg"):
+    for fact in ("31.01.2027", "31.10.2026", "ordentlich", "Hamburg", "Teamleiterin Personal"):
         assert fact in page.content.text, fact
 
     # 2. Redacted image: every planted word is black, and there is no text layer.
@@ -168,7 +180,9 @@ async def test_letter_does_not_leak(
         assert boxes, f"{word!r} not found on the original"
         for box in boxes:
             assert _dark(redacted, box) > 0.9, f"{word!r} is not redacted"
-    assert _dark(redacted, next(w.box for w in original.words if w.text == "31.01.2027.")) < 0.5
+    for word in MUST_STAY:
+        box = next(w.box for w in original.words if w.text == word)
+        assert _dark(redacted, box) < 0.5, f"{word!r} is redacted"
 
     # 3. The agent's cross-check: nothing planted reaches the model.
     engine = create_engine(

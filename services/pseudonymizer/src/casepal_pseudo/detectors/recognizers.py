@@ -66,8 +66,34 @@ _LEGAL_FORM = (
 )
 
 
+# Names after a form of address or a signing clause. German capitalises every noun, so a second
+# capitalised word is not necessarily part of the name ("Herrn Ommerborns Entscheidung"). Parts
+# are joined by spaces or tabs only: the line after a signature ("Teamleiterin Personal") is not
+# part of the name.
+_NAME_PART = rf"[{_UPPER}][{_LOWER}]+(?:-[{_UPPER}][{_LOWER}]+)?"
+# "Frau Sommer"; two words only where the name ends the phrase ("Frau Claudia Sommer," / ⏎).
+_ADDRESSED = rf"{_NAME_PART}(?:[ \t]+{_NAME_PART}(?=[ \t]*(?:[,;)]|\r?\n|$)))?"
+# "i. A. Claudia Sommer": first name and surname.
+_SIGNED = rf"{_NAME_PART}(?:[ \t]+{_NAME_PART})?"
+
+
 def german_recognizers() -> list[EntityRecognizer]:
     return [
+        # NER depends on context and missed both in a letter's OCR text (rehearsal 2026-12-07).
+        LabelledValueRecognizer(
+            EntityType.PERSON,
+            label=r"\b(?:frau|herrn?)(?:\s+(?:dr|prof)\.)*|\b(?:dr|prof)\.",
+            value=_ADDRESSED,
+            score=0.85,
+            name="addressed_name",
+        ),
+        LabelledValueRecognizer(
+            EntityType.PERSON,
+            label=r"\b(?:i\.\s?[av]\.|ppa\.|pp\.)",
+            value=_SIGNED,
+            score=0.85,
+            name="signing_name",
+        ),
         _pattern(
             EntityType.STEUER_ID,
             "steuer_id",

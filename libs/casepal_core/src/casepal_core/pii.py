@@ -148,6 +148,14 @@ GENERIC_ORG_WORDS = {
     "bank", "versicherung", "klinik", "klinikum", "gesellschaft", "verein", "stiftung", "werk",
     "werke", "partner", "express",
 }  # fmt: skip
+# Local parts of role mailboxes ("personal@firma.de"): ordinary words, not a name. As a variant
+# they turned "Teamleiterin Personal" into an e-mail token. The full address stays a variant.
+ROLE_MAILBOXES = {
+    "personal", "info", "kontakt", "service", "office", "post", "mail", "email", "bewerbung",
+    "karriere", "jobs", "verwaltung", "buero", "zentrale", "empfang", "support", "presse",
+    "team", "noreply", "no-reply", "lohn", "gehalt", "buchhaltung", "personalabteilung",
+    "betriebsrat", "datenschutz", "recht", "legal", "kanzlei", "sekretariat",
+}  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,7 +188,7 @@ def variants(entity_type: EntityType, value: str) -> set[Variant]:
                 out.add(Variant(digits, True))
         if entity_type is EntityType.EMAIL and "@" in full:
             local = full.split("@", 1)[0]
-            if len(local) >= 5:
+            if len(local) >= 5 and local not in ROLE_MAILBOXES and local not in COMMON_WORDS:
                 out.add(Variant(local, False))
         return out
 

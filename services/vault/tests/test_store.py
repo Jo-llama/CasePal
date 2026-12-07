@@ -104,6 +104,20 @@ def test_common_words_never_become_variants(store: VaultStore) -> None:
     assert _texts(store, "Meine IBAN und meine Adresse") == []
 
 
+def test_a_role_mailbox_is_not_a_name(store: VaultStore) -> None:
+    # Rehearsal: "personal@…" in a letterhead turned the word "Personal" in "Teamleiterin
+    # Personal" into an e-mail token. A role mailbox's local part is an ordinary word.
+    hr = store.resolve_or_create(CASE, EntityType.EMAIL, "personal@quellwind-logistik.example")
+    person = store.resolve_or_create(
+        CASE, EntityType.EMAIL, "h.bramsiepe@quellwind-logistik.example"
+    )
+    assert _texts(store, "Teamleiterin Personal, Abteilung Info") == []
+    assert _texts(store, "an personal@quellwind-logistik.example") == [
+        ("personal@quellwind-logistik.example", hr)
+    ]
+    assert _texts(store, "Gruß h.bramsiepe") == [("h.bramsiepe", person)]
+
+
 def test_values_are_encrypted_at_rest(store: VaultStore, vault_engine: Engine) -> None:
     values = ["Jolanthe Brückner-Hasselbach", "DE89 3704 0044 0532 0130 00"]
     store.register(CASE, EntityType.PERSON, values[0])
