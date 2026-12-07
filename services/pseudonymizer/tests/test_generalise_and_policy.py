@@ -59,6 +59,21 @@ def test_date_of_birth_becomes_age(text: str, expected: str) -> None:
         ("Ommerborn", False),
         ("Hamburg-Harburg", False),
         ("21079 Hamburg", False),
+        # e-mail header labels in printed mails (NER tags them once the names are tokens)
+        ("SV-Nummer", True),
+        ("Cc", True),
+        ("Bcc", True),
+        ("Betreff", True),
+        ("Anhang", True),
+        ("Webmail-Postfach", True),
+        # a date, with or without a time, is a date, not a phone number
+        ("04.12.2026", True),
+        ("04.12.2026 18", True),
+        ("04.12.2026 18:42", True),
+        ("4.12.26, 18:42 Uhr", True),
+        ("31.02.2026 18", False),
+        ("0151 98765432", False),
+        ("04.12.2026 0151 98765432", False),
     ],
 )
 def test_keep_policy(surface: str, kept: bool) -> None:

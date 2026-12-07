@@ -392,6 +392,8 @@ class AnalysisEngine:
                 sep,
                 self._p(f"certainty/{f.certainty}"),
                 sep,
+                self._p(f"fact_source/{f.source_kind}"),
+                sep,
                 value,  # type: ignore[list-item]  # re-verified by the wrapper
                 nl,
             ]

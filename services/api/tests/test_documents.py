@@ -165,6 +165,92 @@ def test_cross_check_records_facts_with_document_source(
     assert client.post(f"/intake/documents/{doc['id']}/check", headers=H).status_code == 409
 
 
+def _check(client: TestClient, document_id: str) -> str:
+    r = client.post(f"/intake/documents/{document_id}/check", headers=H)
+    events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    return "".join(e["text"] for e in events if e["type"] == "delta")
+
+
+def test_a_document_does_not_overwrite_the_clients_account(
+    client: TestClient, session: Invite, app_engine: Engine,
+    mock_backend: ScriptedBackend, recording: RecordingBackend,
+) -> None:  # fmt: skip
+    """D3 rehearsal: the letter's "Betriebsrat ordnungsgemäß angehört" replaced the client's own
+    account. A document's statement is recorded beside it, with its source, and both stay."""
+    fact = WireToolCall(
+        "m1",
+        "record_fact",
+        json.dumps(
+            {"key": "betriebsrat", "value": "Ja, erst am 13.11. informiert", "certainty": "sicher"}
+        ),
+    )
+    mock_backend._queue.extend([MockStep(tool_calls=(fact,)), MockStep(text="Danke.")])
+    client.post(
+        "/intake/messages", json={"text": "Betriebsrat erst am 13.11. informiert."}, headers=H
+    )
+
+    doc = _upload(client, LETTER).json()
+    claims = [
+        WireToolCall(
+            f"d{i}",
+            "record_fact",
+            json.dumps({"key": "betriebsrat", "value": value, "certainty": "sicher"}),
+        )
+        for i, value in enumerate(
+            [
+                "Laut Kündigungsschreiben: angehört",
+                "Laut Kündigungsschreiben: ordnungsgemäß angehört",
+            ]
+        )
+    ]
+    mock_backend._queue.extend(
+        [
+            MockStep(tool_calls=(claims[0],)),
+            MockStep(tool_calls=(claims[1],)),  # read again: the later reading replaces its own
+            MockStep(text=""),
+            MockStep(text="Das Schreiben sagt, der Betriebsrat wurde angehört. Stimmt das?"),
+        ]
+    )
+    _check(client, doc["id"])
+    with sessionmaker(app_engine)() as s:
+        current = s.scalars(
+            select(Fact).where(Fact.key == "betriebsrat", Fact.superseded_by.is_(None))
+        ).all()
+    assert sorted((f.source_kind, f.value) for f in current) == [
+        ("document", "Laut Kündigungsschreiben: ordnungsgemäß angehört"),
+        ("message", "Ja, erst am 13.11. informiert"),
+    ]
+    # the model sees both, each with its source
+    state = recording.records[-1].text
+    assert "betriebsrat | sicher | Person | Ja, erst am 13.11. informiert" in state
+    assert "betriebsrat | sicher | Unterlage | Laut Kündigungsschreiben" in state
+
+    # the client's summary shows the document's statement as such
+    summary = client.get("/intake/summary", headers=H).json()
+    item = next(i for i in summary["items"] if i["key"] == "betriebsrat")
+    assert sorted(f["from_document"] for f in item["facts"]) == [False, True]
+
+
+def test_a_point_only_a_document_answers_is_still_asked(
+    client: TestClient, session: Invite, app_engine: Engine,
+    mock_backend: ScriptedBackend, recording: RecordingBackend,
+) -> None:  # fmt: skip
+    doc = _upload(client, LETTER).json()
+    claim = WireToolCall(
+        "d1",
+        "record_fact",
+        json.dumps(
+            {"key": "betriebsrat", "value": "Laut Schreiben: angehört", "certainty": "sicher"}
+        ),
+    )
+    mock_backend._queue.extend(
+        [MockStep(tool_calls=(claim,)), MockStep(text=""), MockStep(text="Danke.")]
+    )
+    _check(client, doc["id"])
+    open_points = recording.records[-1].text.split("Noch offene Pflichtpunkte", 1)[1]
+    assert "betriebsrat" in open_points.split("Angeforderte", 1)[0]
+
+
 def test_only_the_handling_lawyer_opens_originals(
     client: TestClient,
     session: Invite,

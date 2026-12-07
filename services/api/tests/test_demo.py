@@ -60,6 +60,9 @@ def test_the_planted_issues_hold_on_every_demo_day(today: date) -> None:
     assert t.offer_sent <= today < t.offer_deadline < deadline.end
     assert t.letter < t.zugang
     assert t.br_informed + timedelta(days=7) > t.letter  # § 102 Abs. 2 BetrVG week not over
+    assert t.br_informed < t.letter
+    assert t.br_informed.weekday() < 5  # an employer informs the works council on a workday
+    assert t.letter.weekday() < 5
     assert t.notice_stated < t.notice_correct  # § 622 Abs. 2 Nr. 2 BGB: two months
     assert t.notice_correct.day == _last_day(t.notice_correct)
     assert t.years_of_service == 7
@@ -214,3 +217,45 @@ def test_the_scripted_report_is_checked_like_a_real_one_and_can_be_kept(
     assert [p.name for p in saved] == [name for _, _, name in EXPORTS]
     text = "".join(p.get_textpage().get_text_range() for p in pdfium.PdfDocument(saved[0]))
     assert "Anhörung des Betriebsrats" in text
+
+
+class _FakeStaffApi:
+    """Two cases, newest first: an offline (scripted) report, then one from the real model."""
+
+    def __init__(self, models: dict[str, str]) -> None:
+        self.models = models
+
+    def get(self, path: str, params: Any = None, headers: Any = None) -> Any:
+        class Response:
+            def __init__(self, body: Any = None, content: bytes = b"") -> None:
+                self._body, self.content = body, content
+
+            def json(self) -> Any:
+                return self._body
+
+            def raise_for_status(self) -> None:
+                return None
+
+        parts = path.strip("/").split("/")
+        if parts == ["staff", "cases"]:
+            return Response({"cases": [{"id": case} for case in self.models]})
+        case = parts[2]
+        if parts[-1] == "reports":
+            return Response({"reports": [{"id": f"r-{case}", "status": "ready"}]})
+        if parts[-1].startswith("export."):
+            return Response(content=self.models[case].encode())
+        return Response({"report": {"meta": {"model": self.models[case]}}})
+
+
+def test_the_kept_report_is_the_real_models_even_after_an_offline_try(tmp_path: Path) -> None:
+    """D3 rehearsal: trying the offline mode after the rehearsal made its scripted report the
+    newest, and save-report kept that one. A real model's report is preferred; a scripted one is
+    kept only when there is no other."""
+    both = _FakeStaffApi({"case-new": "mock-script", "case-old": "gpt-41"})
+    saved = save_report(both, {}, tmp_path / "a")
+    assert saved
+    assert all(p.read_bytes() == b"gpt-41" for p in saved)
+    only_scripted = _FakeStaffApi({"case-new": "mock-script"})
+    saved = save_report(only_scripted, {}, tmp_path / "b")
+    assert saved
+    assert all(p.read_bytes() == b"mock-script" for p in saved)

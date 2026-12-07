@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from casepal_api.agent.locks import CaseLocks, InProcessCaseLocks
 from casepal_api.agent.reidentify import StreamReidentifier, reidentify
-from casepal_api.agent.template_prompts import CERTAINTIES
+from casepal_api.agent.template_prompts import CERTAINTIES, CLIENT_SOURCES
 from casepal_api.agent.tools import MAX_VALUE_CHARS, RECORD_FACT, REQUEST_DOCUMENT, tool_specs
 from casepal_api.db import Case, DocumentRequest, Fact, Message
 from casepal_api.gate import Blocked, IntakeGate
@@ -44,6 +45,18 @@ _log = get_logger("agent")
 HISTORY_LIMIT = 40
 MAX_TOOL_ROUNDS = 3
 ACCUMULATING_KEYS = frozenset({"sonstiges", "rechtsfrage_mandant"})
+# A reply that says something was noted ("habe ich erfasst") in a turn that recorded no fact gets
+# one silent round to record it (D3 rehearsal: the works council answer was lost that way).
+_CLAIMS_NOTED = re.compile(
+    r"\b(festgehalten|notiert|erfasst|gespeichert|aufgenommen|vermerkt|dokumentiert)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class _RoundStats:
+    facts: int = 0
+    said: str = ""
 
 
 class _TokenInfo(Protocol):
@@ -97,6 +110,15 @@ class FactSource:
     message_id: str | None = None
     document_id: str | None = None
     page: int | None = None
+
+
+def _replaces(source: FactSource, old: Fact) -> bool:
+    """A new fact replaces an earlier one of the same key only from the same side: the person's
+    account replaces their earlier account; a document's reading replaces that document's earlier
+    reading. What a document says never replaces what the person said, nor the other way round."""
+    if source.kind == "document":
+        return old.source_kind == "document" and old.source_document_id == source.document_id
+    return old.source_kind in CLIENT_SOURCES
 
 
 class IntakeAgent:
@@ -157,8 +179,14 @@ class IntakeAgent:
                 )
             )
 
+    @staticmethod
+    def _answered(facts: Sequence[Fact]) -> set[str]:
+        """Keys the person has answered. A document's statement alone does not answer a point:
+        the person is still asked (their account may differ, e.g. on the works council)."""
+        return {f.key for f in facts if f.source_kind in CLIENT_SOURCES}
+
     def summary_ready(self, case_id: str, template: CaseTemplate) -> bool:
-        have = {f.key for f in self.current_facts(case_id)}
+        have = self._answered(self.current_facts(case_id))
         if all(k in have for k in template.required_keys):
             return True
         return self._agent_rounds(case_id) >= template.max_rounds
@@ -198,10 +226,12 @@ class IntakeAgent:
                 sep,
                 self._p(f"certainty/{f.certainty}"),
                 sep,
+                self._p(f"fact_source/{f.source_kind}"),
+                sep,
                 value,  # type: ignore[list-item]  # verified by the wrapper
                 nl,
             ]
-        have = {f.key for f in facts}
+        have = self._answered(facts)
         missing = [k for k in template.required_keys if k not in have]
         parts.append(self._p("state_open_header"))
         parts += [p for k in missing for p in (self._p(f"fact_key/{template.id}/{k}"), nl)] or [
@@ -319,7 +349,8 @@ class IntakeAgent:
                         Fact.id != fact.id,
                     )
                 ):
-                    old.superseded_by = fact.id
+                    if _replaces(source, old):
+                        old.superseded_by = fact.id
         _log.info("fact.recorded", case_id=case_id, source=source.kind, status=key)
         if self._on_fact is not None:
             self._on_fact(case_id, key)
@@ -398,10 +429,25 @@ class IntakeAgent:
             return
 
         mapping = await self.client_mapping(case_id, invitation_id)
+        source = FactSource("message", message_id)
+        stats = _RoundStats()
         async for event in self._rounds(
-            case_id, template, self._history(case_id), mapping, FactSource("message", message_id)
+            case_id, template, self._history(case_id), mapping, source, stats=stats
         ):
             yield event
+        if stats.facts == 0 and _CLAIMS_NOTED.search(stats.said):
+            # The reply says something was noted, but nothing was: one silent round to record it.
+            _log.info("fact.reminder", case_id=case_id)
+            reminder = ChatMessage(Role.USER, (self._p("intake_record_reminder"),))
+            async for event in self._rounds(
+                case_id,
+                template,
+                [*self._history(case_id), reminder],
+                mapping,
+                source,
+                visible=False,
+            ):
+                yield event
         yield TurnDone(self.summary_ready(case_id, template))
 
     async def _rounds(
@@ -413,9 +459,12 @@ class IntakeAgent:
         source: FactSource,
         *,
         visible: bool = True,
+        stats: _RoundStats | None = None,
     ) -> AsyncIterator[AgentEvent]:
-        """Model rounds with tool execution. ``visible=False``: internal reading (document pages) —
-        nothing is streamed to the client or stored as a chat message."""
+        """Model rounds with tool execution. ``visible=False``: internal reading (document pages,
+        the record reminder) — nothing is streamed to the client or stored as a chat message.
+        ``stats`` counts the facts recorded and the text said in these rounds."""
+        stats = stats if stats is not None else _RoundStats()
         pending: list[ChatMessage] = []
         for _ in range(MAX_TOOL_ROUNDS):
             stream = StreamReidentifier(mapping)
@@ -434,6 +483,7 @@ class IntakeAgent:
             if result is None:
                 break
             if visible and result.content.text.strip():
+                stats.said += result.content.text + "\n"
                 with self._sessions.begin() as s:
                     s.add(
                         Message(
@@ -453,6 +503,8 @@ class IntakeAgent:
             )
             for call in result.tool_calls:
                 ok, doc = self._run_tool(case_id, template, call, source)
+                if ok and call.name == RECORD_FACT:
+                    stats.facts += 1
                 if doc is not None:
                     yield doc
                 pending.append(

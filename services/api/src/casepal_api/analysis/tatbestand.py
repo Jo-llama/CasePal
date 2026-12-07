@@ -3,8 +3,10 @@
 * chronological: facts are ordered by the first date in their value; undated facts follow in
   template order;
 * undisputed and disputed/unclear facts are kept apart. In an intake only the client's side is
-  known, so "unstreitig" means: stated as certain, not contradicted by a document or an earlier
-  statement, and not the employer's position. Everything else is listed with the reason.
+  known, so "unstreitig" means: stated as certain, not contradicted by an earlier statement of
+  another kind, and not the employer's position. Everything else is listed with the reason;
+* what documents say is listed apart ("laut_unterlagen", ADR-0025). It stands beside the client's
+  account; code does not judge whether two wordings contradict.
 """
 
 from __future__ import annotations
@@ -71,6 +73,7 @@ def build(
     undisputed: list[Entry] = []
     disputed: list[Entry] = []
     questions: list[Entry] = []
+    from_documents: list[Entry] = []
     for f in current:
         entry = Entry(
             fact_id=f.id,
@@ -85,6 +88,11 @@ def build(
         if f.key == QUESTION_KEY:
             questions.append(entry)
             continue
+        if f.source_kind == "document":
+            # What a document says, listed apart (ADR-0025): it stands beside the client's
+            # account. Whether two wordings contradict is for the lawyer and the assessment.
+            from_documents.append(entry)
+            continue
         if f.certainty == "vermutet":
             entry.reasons.append("nur vermutet")
         elif f.certainty == "unbekannt":
@@ -92,6 +100,10 @@ def build(
         if f.key in EMPLOYER_POSITION_KEYS:
             entry.reasons.append("Darstellung des Arbeitgebers (laut Mandant), streitig")
         for old in superseded:
+            # the client changing their account (conversation vs. correction); a document's
+            # earlier reading is not the client's account
+            if old.source_kind == "document":
+                continue
             if old.key == f.key and old.source_kind != f.source_kind and old.value != f.value:
                 entry.reasons.append(f"abweichend: {_source(old)}: {old.value}")
                 break
@@ -104,4 +116,5 @@ def build(
         "unstreitig": [e.as_dict() for e in sorted(undisputed, key=chrono)],
         "streitig": [e.as_dict() for e in sorted(disputed, key=chrono)],
         "fragen_mandant": [e.as_dict() for e in questions],
+        "laut_unterlagen": [e.as_dict() for e in sorted(from_documents, key=chrono)],
     }

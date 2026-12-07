@@ -382,6 +382,7 @@ async def summary(session: ClientSessionDep, svc: Svc) -> dict[str, Any]:
                         "value": svc.agent.reidentify(f.value, mapping),
                         "certainty": f.certainty,
                         "corrected": f.source_kind == "client_correction",
+                        "from_document": f.source_kind == "document",
                     }
                     for f in current
                 ],
@@ -445,6 +446,7 @@ async def correct_fact(
                 Fact.key == key,
                 Fact.superseded_by.is_(None),
                 Fact.id != fact.id,
+                Fact.source_kind != "document",  # what a document says stays beside it
             )
         ):
             old.superseded_by = fact.id

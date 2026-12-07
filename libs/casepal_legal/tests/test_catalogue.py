@@ -39,6 +39,19 @@ def test_always_issues(catalogue: IssueCatalogue) -> None:
     [
         ({"betriebsrat": ["Ja, es gibt einen Betriebsrat."]}, {"betriebsrat"}, set()),
         ({"betriebsrat": ["Nein, gibt es nicht."]}, set(), {"betriebsrat"}),
+        ({"betriebsrat": ["Weiß ich nicht."]}, set(), {"betriebsrat"}),
+        ({"betriebsrat": ["Es gibt keinen Betriebsrat."]}, set(), {"betriebsrat"}),
+        # D3 rehearsal: wordings without "ja" that still say there is a works council
+        (
+            {"betriebsrat": ["Frau [PERSON_3] vom Betriebsrat: erst am 13.11.2026 informiert"]},
+            {"betriebsrat"},
+            set(),
+        ),
+        (
+            {"betriebsrat": ["Laut Kündigungsschreiben: Betriebsrat wurde vorher angehört"]},
+            {"betriebsrat"},
+            set(),
+        ),
         ({"kuendigungsart": ["fristlos"]}, {"ausserordentlich"}, set()),
         ({"vertragsart": ["unbefristet, Vollzeit"]}, set(), {"befristung"}),
         ({"vertragsart": ["befristet bis 30.06.2027"]}, {"befristung"}, set()),
@@ -54,6 +67,15 @@ def test_always_issues(catalogue: IssueCatalogue) -> None:
         ({"abfindungsangebot": ["Nein."]}, set(), {"abfindung"}),
         ({"abfindungsangebot": ["0,5 Monatsgehälter pro Jahr"]}, {"abfindung"}, set()),
         ({"gruende": ["Umstrukturierung, Stelle fällt weg"]}, {"betriebsbedingt"}, set()),
+        # D3 rehearsal: the reasons as the client and the letter put them
+        ({"gruende": ["Neuorganisation, meine Stelle fällt weg"]}, {"betriebsbedingt"}, set()),
+        (
+            {"gruende": ["Dringende betriebliche Gründe, Stelle entfällt ersatzlos"]},
+            {"betriebsbedingt"},
+            set(),
+        ),
+        ({"gruende": ["Früh- und Spätschicht werden zusammengelegt"]}, {"betriebsbedingt"}, set()),
+        ({"gruende": ["Wegen verspäteter Schichtübergaben"]}, set(), {"betriebsbedingt"}),
         ({"gruende": ["Man sagte, ich sei zu alt."]}, {"diskriminierung"}, set()),
         (
             {"beschaeftigt_seit": ["01.08.2026"], "zugang_datum": ["03.11.2026"]},

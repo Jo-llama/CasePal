@@ -24,3 +24,4 @@
 - [ADR-0022: Staff authentication, vault-side verification, audit, retention, export API](0022-staff-auth-audit-retention-export.md)
 - [ADR-0023: Azure deployment — Bicep, managed identities, private networking](0023-azure-deployment.md)
 - [ADR-0024: Statute versions on the Stichtag](0024-historical-statute-versions.md)
+- [ADR-0025: A document's statements stand beside the client's account](0025-document-statements-beside-the-account.md)

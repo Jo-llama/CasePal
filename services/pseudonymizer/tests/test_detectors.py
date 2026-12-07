@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -91,3 +92,34 @@ def test_azure_chunks_respect_limit_and_offsets() -> None:
     assert "".join(c for _, c in chunks) == text
     for base, c in chunks:
         assert text[base : base + len(c)] == c
+
+
+@pytest.mark.slow
+def test_printed_mail_header_passes_the_second_scan(
+    presidio: PresidioDetector, vault_store: Any, receipts: Any
+) -> None:
+    """D3 rehearsal: a printed e-mail failed closed on "Cc" (NER location once the names were
+    tokens) and on its date and time (read as a phone number). Synthetic data."""
+    from casepal_core.pii import Accepted
+    from casepal_pseudo.config import load_generalisation, load_keep_policy
+    from casepal_pseudo.pipeline import Pseudonymiser
+
+    text = (
+        "Ausdruck aus dem Webmail-Postfach · 04.12.2026 18:42\n"
+        "Von: Wendelin Ostermeier <w.ostermeier@quellwind-logistik.example>\n"
+        "An: rieke.vandersee@example.com\n"
+        "Cc: Hiltrud Bramsiepe <h.bramsiepe@quellwind-logistik.example>\n"
+        "Datum: Freitag, 4. Dezember 2026, 17:05\n"
+        "Betreff: Ihr Ausscheiden\n"
+        "Anhang: Aufhebungsvertrag_Entwurf.pdf (148 KB)\n"
+        "Hallo Frau Vandersee, wir bieten Ihnen einen Aufhebungsvertrag an.\n"
+    )
+    pseudo = Pseudonymiser(
+        [presidio], vault_store, receipts, load_keep_policy(), load_generalisation()
+    )
+    out = pseudo.pseudonymise("case-mail", text)
+    assert isinstance(out, Accepted), out
+    for value in ("Ostermeier", "Bramsiepe", "vandersee@example.com", "Vandersee"):
+        assert value not in out.text
+    assert "04.12.2026 18:42" in out.text
+    assert "Cc:" in out.text

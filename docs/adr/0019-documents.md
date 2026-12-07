@@ -24,8 +24,9 @@ Status: accepted (2026-11-24)
   people (assistants, the lawyer): pages are rasterised, boxes drawn, embedded pictures (logos,
   letterheads, signatures) blacked out, and written as an image-only PDF without text layer or
   original metadata.
-- **Cross-check**: after processing, the agent reads each page (facts recorded with document id and
-  page as source) and asks the client at most two questions about contradictions.
+- **Cross-check** (amended by ADR-0025): after processing, the agent reads each page (facts
+  recorded with document id and page as source, beside the client's account rather than
+  replacing it) and asks the client at most two questions about contradictions.
 - **Jobs** run on procrastinate (Postgres) in a separate worker; tests process immediately.
 
 ## Consequences / known limits

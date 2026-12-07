@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,25 @@ class GeneralisationConfig:
 
 
 _LAW_REF = re.compile(r"^(§§?|art\.?|artikel|abs\.?)\s*\d", re.IGNORECASE)
+# A numeric date, optionally with a time ("04.12.2026 18:42", "4.12.26, 18 Uhr"). Phone
+# recognisers read the digits of a date and an hour as a number; dates are kept (ADR-0003).
+_DATE_TIME = re.compile(
+    r"(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?P<y>\d{2}|\d{4}),?"
+    r"(?:\s+\d{1,2}(?:[:.]\d{2})?(?:\s*Uhr)?)?",
+    re.IGNORECASE,
+)
+
+
+def _is_date_time(surface: str) -> bool:
+    found = _DATE_TIME.fullmatch(surface.strip())
+    if found is None:
+        return False
+    year = int(found["y"]) + (2000 if len(found["y"]) == 2 else 0)
+    try:
+        date(year, int(found["m"]), int(found["d"]))
+    except ValueError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -49,9 +69,11 @@ class KeepPolicy:
     stop_words: frozenset[str] = frozenset()
 
     def keeps(self, surface: str) -> bool:
-        """True if the span is legal vocabulary, a statute reference, a federal state or a
-        pseudonym token (or consists only of those)."""
+        """True if the span is legal vocabulary, a statute reference, a federal state, a date
+        (with or without a time) or a pseudonym token (or consists only of those)."""
         stripped = TOKEN_PATTERN.sub(" ", surface)
+        if _is_date_time(stripped):
+            return True
         form = normalise(stripped)
         if not form:
             return True

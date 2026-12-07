@@ -5,8 +5,9 @@ days, or in up to seven when a weekend or holidays move it (§ 193 BGB): open, a
 days in which CasePal flags it as urgent. The other dates keep their distance to it, so the
 planted issues hold on any demo day (``tests/test_demo.py``):
 
-* the Betriebsrat was told four days before the Zugang; its week (§ 102 Abs. 2 BetrVG) was not
-  over when the letter was written;
+* the letter is dated the last workday before the Zugang, and the Betriebsrat was told on a
+  workday three to five days before it: its week (§ 102 Abs. 2 BetrVG) was not over when the
+  letter was written;
 * the letter names the end of the next month; seven years of service need two months to the end
   of a month (§ 622 Abs. 2 Nr. 2 BGB);
 * the severance offer expires before the Klagefrist.
@@ -98,7 +99,7 @@ class Timeline:
 
 def timeline(today: date) -> Timeline:
     zugang = today - timedelta(days=18)
-    letter = zugang - timedelta(days=1)
+    letter = _weekday_before(zugang - timedelta(days=1))
     next_month = _add_months(zugang.replace(day=1), 1)
     notice_stated = _month_end(next_month.year, next_month.month)
     two_months = _add_months(zugang, 2)
@@ -112,7 +113,7 @@ def timeline(today: date) -> Timeline:
         today=today,
         zugang=zugang,
         letter=letter,
-        br_informed=zugang - timedelta(days=4),
+        br_informed=_weekday_before(letter - timedelta(days=3)),
         notice_stated=notice_stated,
         notice_correct=notice_correct,
         merge=notice_stated + timedelta(days=1),

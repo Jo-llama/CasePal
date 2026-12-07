@@ -1,0 +1,1 @@
+Hinweis der Kanzlei-Software: In deiner letzten Antwort steht, dass du etwas festgehalten hast, aber du hast `record_fact` nicht aufgerufen. Halte jetzt jede neue Angabe aus der letzten Nachricht der Person mit `record_fact` fest, in ihren Worten. Gibt es nichts Neues, rufe kein Werkzeug auf. Schreibe keine Nachricht an die Person.

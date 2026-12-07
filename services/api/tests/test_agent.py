@@ -59,7 +59,8 @@ def test_turn_records_facts_and_streams_real_names_to_the_client(
     assert "Ommerborn" not in first
     assert "<daten>" in first
     assert "gespeichert" in second
-    assert "zugang_datum | sicher | 3. November 2026" in second  # state rebuilt with the new fact
+    # state rebuilt with the new fact, and where it came from
+    assert "zugang_datum | sicher | Person | 3. November 2026" in second
 
     with sessionmaker(app_engine)() as s:
         (fact,) = s.scalars(select(Fact)).all()
@@ -200,6 +201,60 @@ def test_facts_supersede_but_questions_accumulate(
         ("rechtsfrage_mandant", "Habe ich Chancen?"),
         ("rechtsfrage_mandant", "Muss ich klagen?"),
     ]
+
+
+def test_a_reply_that_claims_a_note_without_recording_gets_a_silent_round(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend,
+    app_engine: Engine,
+) -> None:  # fmt: skip
+    """D3 rehearsal: the model answered "habe ich erfasst" but never called record_fact, so the
+    client's account of the works council was lost. Code notices the claim and gives the model
+    one silent round to record it; nothing of that round reaches the client."""
+    mock_backend._queue.extend(
+        [
+            MockStep(
+                text="Danke, auch diese Information habe ich erfasst. Wie hoch ist Ihr Gehalt?"
+            ),
+            MockStep(tool_calls=(_fact("betriebsrat", "Ja, erst am 13.11.2026 informiert"),)),
+            MockStep(text="(intern)"),
+        ]
+    )
+    events = _events(client, "Ja, der Betriebsrat wurde erst am 13.11.2026 informiert.")
+    assert (
+        _visible(events)
+        == "Danke, auch diese Information habe ich erfasst. Wie hoch ist Ihr Gehalt?"
+    )
+    assert recording.request_count == 3
+    assert "record_fact" in recording.records[1].text
+    assert "nicht aufgerufen" in recording.records[1].text  # the reminder (a trusted prompt)
+    with sessionmaker(app_engine)() as s:
+        fact = s.scalars(select(Fact)).one()
+        client_msg = s.scalars(select(Message).where(Message.sender == "client")).one()
+        agent_msgs = s.scalars(select(Message).where(Message.sender == "agent")).all()
+    assert (fact.key, fact.source_kind, fact.source_message_id) == (
+        "betriebsrat",
+        "message",
+        client_msg.id,
+    )
+    assert [m.text for m in agent_msgs] == [
+        "Danke, auch diese Information habe ich erfasst. Wie hoch ist Ihr Gehalt?"
+    ]
+
+
+def test_no_extra_round_when_facts_were_recorded_or_nothing_was_claimed(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend
+) -> None:
+    mock_backend._queue.extend(
+        [
+            MockStep(tool_calls=(_fact("betriebsrat", "Ja"),)),
+            MockStep(text="Danke, das habe ich notiert."),
+            MockStep(text="Guten Tag! Wann haben Sie die Kündigung erhalten?"),
+        ]
+    )
+    _events(client, "Ja, es gibt einen Betriebsrat.")
+    assert recording.request_count == 2
+    _events(client, "Hallo")
+    assert recording.request_count == 3
 
 
 def test_tampered_history_is_refused_at_the_boundary(

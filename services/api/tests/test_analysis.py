@@ -267,6 +267,69 @@ def test_tatbestand_is_chronological_and_separates_disputed(
     assert [e["key"] for e in t["fragen_mandant"]] == ["rechtsfrage_mandant"]
 
 
+def test_a_documents_statements_are_listed_apart_and_reach_the_analysis_with_their_source(
+    client: TestClient,
+    auth: Auth,
+    session: Invite,
+    services: Services,
+    receipts: ReceiptKey,
+    recording: RecordingBackend,
+) -> None:
+    """D3 rehearsal: the letter says the works council was properly heard, the client says it was
+    told days before and never answered. Both stand. Code cannot tell whether two wordings
+    contradict (they almost never match word for word), so the Tatbestand lists the document's
+    statements in their own section instead of marking every point disputed; the analysis sees
+    which statement is the document's."""
+    told = "Ja, erst drei Tage vorher informiert"
+    _add_facts(services, receipts, session.case_id, betriebsrat=told)
+    stated = "Laut Kündigungsschreiben: ordnungsgemäß angehört"
+    sealed = receipts.seal_pseudonymised(stated, session.case_id)
+    earlier = receipts.seal_pseudonymised("Laut Seite 1: Betriebsrat beteiligt", session.case_id)
+    with services.sessions.begin() as s:
+        current = Fact(
+            case_id=session.case_id,
+            key="betriebsrat",
+            value=sealed.text,
+            value_provenance="pseudonymised",
+            value_receipt=sealed.receipt,
+            certainty="sicher",
+            source_kind="document",
+            source_page=1,
+        )
+        s.add(current)
+        s.flush()
+        # the document's earlier reading, replaced by its later one: not the client changing
+        # their account, so it does not make the client's fact disputed
+        s.add(
+            Fact(
+                case_id=session.case_id,
+                key="betriebsrat",
+                value=earlier.text,
+                value_provenance="pseudonymised",
+                value_receipt=earlier.receipt,
+                certainty="sicher",
+                source_kind="document",
+                source_page=1,
+                superseded_by=current.id,
+            )
+        )
+    _confirm(client)
+    _, report = _report(client, auth, session.case_id)
+    t = report["tatbestand"]
+    (from_document,) = t["laut_unterlagen"]
+    assert (from_document["key"], from_document["value"]) == ("betriebsrat", stated)
+    assert from_document["source"] == "Unterlage (S. 1)"
+    (clients,) = [e for e in t["unstreitig"] if e["key"] == "betriebsrat"]
+    assert clients["value"] == told
+    assert "betriebsrat" in {w["issue"] for w in report["wuerdigung"]}
+    analysis = "\n".join(r.text for r in recording.records if "Anhörung des Betriebsrats" in r.text)
+    assert f"betriebsrat | sicher | Unterlage | {stated}" in analysis
+    assert f"betriebsrat | sicher | Person | {told}" in analysis
+    text = "\n".join(str(b[1]) for b in blocks(report, "pseudonymised"))
+    assert "Laut Unterlagen" in text
+    assert stated in text
+
+
 def test_deadline_is_computed_in_code(client: TestClient, auth: Auth, reported: Invite) -> None:
     _, report = _report(client, auth, reported.case_id)
     (deadline,) = report["fristen"]
