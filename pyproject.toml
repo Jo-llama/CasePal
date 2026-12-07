@@ -52,6 +52,7 @@ known-first-party = ["casepal_core", "casepal_llm", "casepal_api", "casepal_vaul
 "**/tests/**" = ["S101", "S105", "S106"]
 "tests/**" = ["S101", "S105", "S106"]
 "libs/casepal_legal/tests/fakes.py" = ["E501"]  # GII XML is one line per norm, like the source
+"services/api/src/casepal_api/demo/{documents,handout}.py" = ["E501"]  # letter and sheet text
 
 [tool.mypy]
 python_version = "3.12"
