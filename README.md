@@ -42,6 +42,12 @@ curl http://localhost:8000/healthz
 pnpm install && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
 
+### Demo
+
+`scripts/demo.sh up` starts the stack, loads the legal sources once and creates a synthetic
+Kündigung case dated relative to today; the presenter's sheet is written to `.data/demo/HANDOUT.md`.
+`scripts/demo.sh case` makes a fresh case, `status` and `reset` do what they say.
+
 ### Trying the client entry locally
 
 ```bash
