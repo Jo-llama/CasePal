@@ -285,6 +285,49 @@ def test_only_the_handling_lawyer_opens_originals(
     ]
 
 
+PAYSLIP = make_pdf(
+    ["Entgeltabrechnung Oktober 2026", "Personalnummer 40817", "Gesamtbrutto 3.630,00 EUR"]
+)
+
+
+def test_a_dropped_document_is_named_and_filed_by_its_content(
+    client: TestClient, session: Invite, app_engine: Engine, auth: Auth
+) -> None:
+    # Several files dropped at once arrive without a checklist item: the type found in the
+    # pseudonymised text names the document and files it under the matching item.
+    letter = _upload(client, LETTER, key=None).json()
+    payslip = _upload(client, PAYSLIP, key=None).json()
+    assert (letter["type_label"], letter["checklist_key"]) == (
+        "Kündigungsschreiben",
+        "kuendigungsschreiben",
+    )
+    assert (payslip["type_label"], payslip["checklist_key"]) == (
+        "Gehaltsabrechnung",
+        "gehaltsabrechnungen",
+    )
+    with sessionmaker(app_engine)() as s:
+        requests = {r.checklist_key: r.status for r in s.scalars(select(DocumentRequest))}
+    assert requests.get("kuendigungsschreiben", "uploaded") == "uploaded"
+
+    listed = client.get("/intake/documents", headers=H).json()["documents"]
+    assert [d["type_label"] for d in listed] == ["Kündigungsschreiben", "Gehaltsabrechnung"]
+    staff = client.get(
+        f"/staff/cases/{session.case_id}/documents", headers=auth("lawyer-1", LAWYER)
+    ).json()["documents"]
+    assert [d["type_label"] for d in staff] == ["Kündigungsschreiben", "Gehaltsabrechnung"]
+
+
+def test_the_clients_choice_of_item_stands_and_an_unknown_document_stays_generic(
+    client: TestClient, session: Invite
+) -> None:
+    # Uploaded under "Arbeitsvertrag" although it is a payslip: the client's item stands,
+    # the name says what it is.
+    doc = _upload(client, PAYSLIP, key="arbeitsvertrag").json()
+    assert (doc["type_label"], doc["checklist_key"]) == ("Gehaltsabrechnung", "arbeitsvertrag")
+    other = _upload(client, make_pdf(["Rezept: Mehl, Zucker, Eier."]), key=None).json()
+    assert (other["type_label"], other["checklist_key"]) == (None, None)
+
+
 async def test_procrastinate_runner_defers_a_job() -> None:
     from procrastinate.testing import InMemoryConnector
 

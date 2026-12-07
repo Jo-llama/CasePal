@@ -44,7 +44,9 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 export async function uploadDocument<T>(file: File, checklistKey: string | null): Promise<T> {
   const form = new FormData();
-  form.append("file", file);
+  // Never send the file name: it may carry a name ("Kuendigung_Mustermann.pdf"). The server
+  // reads the type from the content, and the document is named by what it contains.
+  form.append("file", file, "upload");
   if (checklistKey) form.append("checklist_key", checklistKey);
   const response = await fetch("/api/intake/documents", {
     method: "POST",

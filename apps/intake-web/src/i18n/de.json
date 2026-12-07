@@ -65,6 +65,15 @@
   "documents.status.rejected": "abgelehnt: Dateityp oder Datei nicht lesbar.",
   "documents.status.blocked_review": "wird kurz manuell geprüft.",
   "documents.checking": "Der Assistent liest die Unterlage …",
+  "documents.drop": "Unterlagen hierher ziehen",
+  "documents.or": "oder",
+  "documents.choose": "Dateien auswählen",
+  "documents.drop_hint": "Sie können mehrere Dateien auf einmal ablegen. Wir erkennen am Inhalt, um welche Unterlage es sich handelt.",
+  "documents.yours": "Ihre Unterlagen",
+  "documents.unnamed": "Unterlage",
+  "documents.recognising": "Unterlage wird erkannt …",
+  "documents.uploading": "Dateien werden hochgeladen …",
+  "documents.received": "erhalten",
   "error.unsupported_type": "Dieser Dateityp wird nicht unterstützt. Bitte laden Sie ein PDF, JPG oder PNG hoch.",
   "error.too_large": "Die Datei ist zu groß (höchstens 20 MB)."
 }

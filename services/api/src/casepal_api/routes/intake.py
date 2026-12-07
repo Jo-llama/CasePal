@@ -267,10 +267,12 @@ async def history(session: ClientSessionDep, svc: Svc) -> dict[str, Any]:
 def _document_view(svc: Services, template_id: str, doc: Document) -> dict[str, Any]:
     template = svc.templates.get(template_id)
     spec = template.document(doc.checklist_key) if template and doc.checklist_key else None
+    doc_type = template.document_type(doc.doc_type) if template and doc.doc_type else None
     return {
         "id": doc.id,
         "checklist_key": doc.checklist_key,
         "label": spec.label if spec else None,
+        "type_label": doc_type.label if doc_type else None,
         "status": doc.status,
         "reason": doc.reason,
         "checked": doc.checked,

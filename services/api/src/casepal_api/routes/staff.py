@@ -364,11 +364,19 @@ def revoke_invitation(
 def list_documents(case_id: str, svc: Svc, principal: Staff) -> dict[str, list[dict[str, object]]]:
     with svc.sessions.begin() as s:
         _require(s, principal, case_id, write=False)
+        case = s.get(Case, case_id)
+    template = svc.templates.get(case.template_id) if case else None
+
+    def type_label(doc_type: str | None) -> str | None:
+        spec = template.document_type(doc_type) if template and doc_type else None
+        return spec.label if spec else None
+
     return {
         "documents": [
             {
                 "id": d.id,
                 "checklist_key": d.checklist_key,
+                "type_label": type_label(d.doc_type),
                 "status": d.status,
                 "reason": d.reason,
                 "kind": d.kind,

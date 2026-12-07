@@ -13,6 +13,7 @@ type UploadedDocument = {
   id: string;
   checklist_key: string | null;
   label: string | null;
+  type_label: string | null;
   status: string;
   checked: boolean;
 };
@@ -31,6 +32,7 @@ export default function IntakeChatPage() {
   const [summaryReady, setSummaryReady] = useState(false);
   const [composer, setComposer] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -127,25 +129,41 @@ export default function IntakeChatPage() {
     }
   }
 
-  async function upload(file: File, checklistKey: string | null) {
+  /** Uploads every file first (the server processes them in parallel), then lets the assistant
+   * read them one after the other. Without a checklist item the server files each document by
+   * what it contains. */
+  async function upload(files: File[], checklistKey: string | null) {
     setError(null);
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setError(t("documents.too_large"));
-      return;
-    }
+    const fitting = files.filter((f) => f.size <= MAX_UPLOAD_BYTES);
+    if (fitting.length < files.length) setError(t("documents.too_large"));
+    if (fitting.length === 0) return;
     setBusy(true);
+    setUploading(fitting.length);
     try {
-      const uploaded = await uploadDocument<UploadedDocument>(file, checklistKey);
-      setUploads((u) => [...u, uploaded]);
-      const doc = await waitUntilProcessed(uploaded, setUploads);
-      if (doc.status === "ready" && !doc.checked) {
-        setNote(t("documents.checking"));
-        await runStream(`/documents/${doc.id}/check`, {});
-        setUploads((u) => u.map((d) => (d.id === doc.id ? { ...d, checked: true } : d)));
+      const uploaded: UploadedDocument[] = [];
+      for (const file of fitting) {
+        try {
+          const doc = await uploadDocument<UploadedDocument>(file, checklistKey);
+          uploaded.push(doc);
+          setUploads((u) => [...u, doc]);
+        } catch (e) {
+          fail(e); // one unreadable file does not stop the others
+        } finally {
+          setUploading((n) => n - 1);
+        }
+      }
+      for (const start of uploaded) {
+        const doc = await waitUntilProcessed(start, setUploads);
+        if (doc.status === "ready" && !doc.checked) {
+          setNote(t("documents.checking"));
+          await runStream(`/documents/${doc.id}/check`, {});
+          setUploads((u) => u.map((d) => (d.id === doc.id ? { ...d, checked: true } : d)));
+        }
       }
     } catch (e) {
       fail(e);
     } finally {
+      setUploading(0);
       setNote(null);
       setBusy(false);
     }
@@ -217,20 +235,36 @@ export default function IntakeChatPage() {
 
       <section className="documents">
         <h2>{t("intake.documents_heading")}</h2>
-        <p className="note">{t("documents.hint")}</p>
-        <ul>
-          {requested.map((d) => (
-            <li key={d.key}>
-              <strong>{d.label}</strong> – {d.reason}
-              <UploadStatus uploads={uploadsFor(d.key)} />
-              <FilePicker label={t("documents.upload")} disabled={busy} onFile={(f) => void upload(f, d.key)} />
-            </li>
-          ))}
-          <li>
-            <UploadStatus uploads={uploadsFor(null)} />
-            <FilePicker label={t("documents.upload_other")} disabled={busy} onFile={(f) => void upload(f, null)} />
-          </li>
+        <ul className="requested">
+          {requested.map((d) => {
+            const received = uploadsFor(d.key).some((u) => u.status === "ready" || u.status === "blocked_review");
+            return (
+              <li key={d.key} className={received ? "received" : undefined}>
+                <strong>{d.label}</strong>
+                {received && <span className="badge"> ✓ {t("documents.received")}</span>}
+                <span className="note"> – {d.reason}</span>
+                <FilePicker label={t("documents.upload")} disabled={busy} onFiles={(f) => void upload(f, d.key)} />
+              </li>
+            );
+          })}
         </ul>
+
+        <DropZone disabled={busy} onFiles={(f) => void upload(f, null)} />
+
+        {(uploads.length > 0 || uploading > 0) && (
+          <>
+            <h3>{t("documents.yours")}</h3>
+            <ul className="uploads">
+              {uploads.map((u) => (
+                <li key={u.id}>
+                  <strong>{documentName(u)}</strong>
+                  <span className="note"> – {t(`documents.status.${u.status}`)}</span>
+                </li>
+              ))}
+              {uploading > 0 && <li className="note">{t("documents.uploading")}</li>}
+            </ul>
+          </>
+        )}
       </section>
 
       <div className="actions">
@@ -259,34 +293,76 @@ async function waitUntilProcessed(
   return current;
 }
 
-function UploadStatus({ uploads }: { uploads: UploadedDocument[] }) {
-  if (uploads.length === 0) return null;
-  return (
-    <ul className="uploads">
-      {uploads.map((u) => (
-        <li key={u.id} className="note">
-          {t(`documents.status.${u.status}`)}
-        </li>
-      ))}
-    </ul>
-  );
+/** A generic name from the document's content ("Abmahnung"), never its file name. */
+function documentName(doc: UploadedDocument): string {
+  if (doc.type_label) return doc.type_label;
+  if (doc.status === "uploaded" || doc.status === "processing") return t("documents.recognising");
+  return doc.label ?? t("documents.unnamed");
 }
 
-function FilePicker({ label, disabled, onFile }: { label: string; disabled: boolean; onFile: (f: File) => void }) {
+const ACCEPT = "application/pdf,image/jpeg,image/png";
+
+function FilePicker({ label, disabled, onFiles }: { label: string; disabled: boolean; onFiles: (f: File[]) => void }) {
   return (
     <label className={`button secondary file ${disabled ? "disabled" : ""}`}>
       {label}
       <input
         type="file"
-        accept="application/pdf,image/jpeg,image/png"
+        accept={ACCEPT}
+        multiple
         disabled={disabled}
         hidden
         onChange={(e) => {
-          const file = e.target.files?.[0];
+          const files = Array.from(e.target.files ?? []);
           e.target.value = "";
-          if (file) onFile(file);
+          if (files.length > 0) onFiles(files);
         }}
       />
     </label>
+  );
+}
+
+function DropZone({ disabled, onFiles }: { disabled: boolean; onFiles: (f: File[]) => void }) {
+  const [over, setOver] = useState(false);
+
+  // A file dropped just beside the zone must not make the browser open it instead.
+  useEffect(() => {
+    const keep = (e: DragEvent) => e.preventDefault();
+    window.addEventListener("dragover", keep);
+    window.addEventListener("drop", keep);
+    return () => {
+      window.removeEventListener("dragover", keep);
+      window.removeEventListener("drop", keep);
+    };
+  }, []);
+
+  return (
+    <div
+      className={`dropzone ${over ? "over" : ""} ${disabled ? "disabled" : ""}`}
+      onDragEnter={(e) => {
+        e.preventDefault();
+        if (!disabled) setOver(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = disabled ? "none" : "copy";
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        const files = Array.from(e.dataTransfer.files);
+        if (!disabled && files.length > 0) onFiles(files);
+      }}
+    >
+      <p>
+        <strong>{t("documents.drop")}</strong> {t("documents.or")}{" "}
+        <FilePicker label={t("documents.choose")} disabled={disabled} onFiles={onFiles} />
+      </p>
+      <p className="note">{t("documents.drop_hint")}</p>
+      <p className="note">{t("documents.hint")}</p>
+    </div>
   );
 }

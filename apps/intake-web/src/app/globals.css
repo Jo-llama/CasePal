@@ -223,3 +223,43 @@ label.button.file.disabled {
 .uploads {
   margin: 0.2rem 0;
 }
+
+.requested li {
+  margin-bottom: 0.4rem;
+}
+
+.requested li.received strong {
+  color: var(--muted);
+}
+
+.badge {
+  color: #2e6b3a;
+  font-weight: 600;
+}
+
+.dropzone {
+  margin: 1rem 0;
+  padding: 1.2rem;
+  text-align: center;
+  background: var(--card);
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.dropzone.over {
+  border-color: var(--accent);
+  background: #eef3fa;
+}
+
+.dropzone.disabled {
+  opacity: 0.6;
+}
+
+.dropzone p {
+  margin: 0.3rem 0;
+}
+
+.dropzone label.button.file {
+  margin: 0 0 0 0.3rem;
+}

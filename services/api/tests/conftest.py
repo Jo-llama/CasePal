@@ -243,6 +243,7 @@ def services(
         blobs,
         vault_store,
         DocumentProcessor(StubScanner(), None, pseudonymiser.pseudonymise),
+        templates,
     )
     return Services(
         settings=api_settings,
