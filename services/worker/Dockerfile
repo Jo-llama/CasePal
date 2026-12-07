@@ -19,6 +19,8 @@ COPY --from=build /opt/venv /opt/venv
 COPY prompts /app/prompts
 COPY config /app/config
 ENV PATH=/opt/venv/bin:$PATH CASEPAL_PROMPTS_DIR=/app/prompts PYTHONUNBUFFERED=1
+# /app belongs to root; the legal-source cache goes where casepal may write (lost on restart).
+ENV CASEPAL_LEGAL_CACHE_DIR=/home/casepal/.cache/casepal-legal
 USER casepal
 WORKDIR /app
 CMD ["sh", "-c", "python -m casepal_api.jobs ensure-schema && exec procrastinate --app=casepal_api.jobs.app worker --queues=documents,legal,analysis"]

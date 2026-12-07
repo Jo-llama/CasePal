@@ -6,6 +6,8 @@
   ``Retry-After`` (seconds or HTTP date) is honoured.
 * Responses are cached on disk with ETag / Last-Modified. A cached entry younger than
   ``max_age`` is served without a request; older entries are revalidated (304 → cached body).
+  The cache is an optimisation: a cache that cannot be read or written is logged and skipped, and
+  the request goes to the source.
 """
 
 from __future__ import annotations
@@ -96,23 +98,28 @@ class DiskCache:
 
     def load(self, url: str) -> tuple[bytes, dict[str, object]] | None:
         body, meta = self._paths(url)
-        if not (body.is_file() and meta.is_file()):
+        try:
+            if not (body.is_file() and meta.is_file()):
+                return None
+            data = json.loads(meta.read_text())
+            return body.read_bytes(), data if isinstance(data, dict) else {}
+        except (OSError, ValueError) as exc:
+            _log.warning("legal.http.cache_unreadable", error_type=type(exc).__name__.lower())
             return None
-        return body.read_bytes(), json.loads(meta.read_text())
 
     def store(self, url: str, content: bytes, headers: Mapping[str, str], now: float) -> None:
         body, meta = self._paths(url)
-        body.parent.mkdir(parents=True, exist_ok=True)
-        body.write_bytes(content)
-        meta.write_text(
-            json.dumps(
-                {
-                    "etag": headers.get("etag"),
-                    "last_modified": headers.get("last-modified"),
-                    "fetched_at": now,
-                }
-            )
-        )
+        record = {
+            "etag": headers.get("etag"),
+            "last_modified": headers.get("last-modified"),
+            "fetched_at": now,
+        }
+        try:
+            body.parent.mkdir(parents=True, exist_ok=True)
+            body.write_bytes(content)
+            meta.write_text(json.dumps(record))
+        except OSError as exc:
+            _log.warning("legal.http.cache_unwritable", error_type=type(exc).__name__.lower())
 
     def touch(self, url: str, now: float) -> None:
         loaded = self.load(url)
@@ -120,7 +127,10 @@ class DiskCache:
             _, meta = self._paths(url)
             data = dict(loaded[1])
             data["fetched_at"] = now
-            meta.write_text(json.dumps(data))
+            try:
+                meta.write_text(json.dumps(data))
+            except OSError as exc:
+                _log.warning("legal.http.cache_unwritable", error_type=type(exc).__name__.lower())
 
 
 def retry_after_seconds(value: str | None, now: float) -> float | None:

@@ -135,3 +135,22 @@ async def test_rate_limiter_spaces_requests() -> None:
     for _ in range(3):
         await limiter.acquire()
     assert slept == [pytest.approx(1.0), pytest.approx(1.0)]  # 60/min → one per second
+
+
+async def test_a_cache_that_cannot_be_written_does_not_fail_the_request(
+    tmp_path: Path, sleeps: NoSleep
+) -> None:
+    blocked = tmp_path / "not-a-directory"
+    blocked.write_text("")  # the cache root cannot be created: like a read-only image directory
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, content=b"body", headers={"ETag": '"v1"'})
+
+    client = _client(handler, sleeps, cache=DiskCache(blocked / "legal-cache"))
+    first = await client.get(URL)
+    second = await client.get(URL)
+    assert first.content == second.content == b"body"
+    assert len(calls) == 2  # nothing could be cached, so both went to the source
+    await client.aclose()

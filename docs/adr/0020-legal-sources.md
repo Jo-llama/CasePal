@@ -64,5 +64,11 @@ Status: accepted (2026-11-24)
   content hashes skip unchanged paragraphs. The BGB is limited to configured section ranges.
 - **Without an Open Legal Data token** the source allows only 100 requests per day.
   `CASEPAL_OLDP_API_TOKEN` is needed for useful runs.
+- **The HTTP cache does not survive a container restart in Azure** (added 2026-12-07). The worker
+  keeps it in its home directory (`CASEPAL_LEGAL_CACHE_DIR`, set in the image). An Azure Files
+  mount would need a storage account key, and the storage account allows Entra ID only. After a
+  restart the next run downloads again; content hashes still keep unchanged chunks from being
+  re-embedded. A cache that cannot be read or written is logged and skipped, and never fails a
+  run.
 - **The mock embedding is feature hashing, not semantic.** Local hybrid search is plausible but
   not representative. Ranking quality is measured with real embeddings in the eval set (M7).
