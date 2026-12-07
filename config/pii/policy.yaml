@@ -78,6 +78,7 @@ keep_terms:
   - Steuer-ID
   - Steueridentifikationsnummer
   - Sozialversicherungsnummer
+  - SV-Nummer
   - IBAN
   - Personalnummer
   - Kennzeichen
@@ -88,6 +89,15 @@ keep_terms:
   - Mail
   - Adresse
   - Anschrift
+  # labels of printed e-mails (NER tags them once the names around them are tokens)
+  - Cc
+  - Bcc
+  - Betreff
+  - Anhang
+  - Weitergeleitet
+  - Webmail
+  - Postfach
+  - Webmail-Postfach
 keep_locations:
   - Baden-Württemberg
   - Bayern

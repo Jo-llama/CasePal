@@ -18,7 +18,7 @@ from casepal_llm.backends.base import (
     WireToolCall,
 )
 
-DEFAULT_REPLY = "Vielen Dank. Ich habe Ihre Angaben notiert."
+DEFAULT_REPLY = "Vielen Dank für Ihre Nachricht."  # claims no note (no fact is recorded)
 
 
 @dataclass(frozen=True, slots=True)

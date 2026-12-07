@@ -9,6 +9,14 @@ from casepal_api.templates import EXTRA_FACT_KEYS, CaseTemplate, TemplateRegistr
 from casepal_core.prompts import PromptRegistry
 
 CERTAINTIES = ("sicher", "vermutet", "unbekannt")
+# Where a fact came from, shown to the model beside it: the person's own account or a document
+# (a document's statement, often the employer's, never replaces the person's account).
+FACT_SOURCES = {
+    "message": "Person",
+    "client_correction": "Person (Korrektur)",
+    "document": "Unterlage",
+}
+CLIENT_SOURCES = frozenset({"message", "client_correction"})
 
 _EXTRA_LABELS = {
     "sonstiges": "Sonstige Information, die zu keinem anderen Punkt passt",
@@ -44,6 +52,8 @@ def _template_text(t: CaseTemplate) -> str:
 def register_all(registry: PromptRegistry, templates: TemplateRegistry) -> None:
     for c in CERTAINTIES:
         registry.register_static(f"certainty/{c}", c)
+    for kind, label in FACT_SOURCES.items():
+        registry.register_static(f"fact_source/{kind}", label)
     for t in templates.all():
         registry.register_static(f"template/{t.id}", _template_text(t))
         for key in t.fact_keys:

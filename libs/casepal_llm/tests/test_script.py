@@ -34,6 +34,10 @@ document = "kuendigungsschreiben"
 key = "betriebsrat"
 ask = "Gibt es einen Betriebsrat?"
 
+[[questions]]
+key = "abfindungsangebot"
+ask = "Wurde Ihnen eine Abfindung angeboten?"
+
 [[assessments]]
 title = "Anhörung des Betriebsrats"
 obersatz = "O"
@@ -71,12 +75,21 @@ def _p(prompts: PromptRegistry, name: str) -> str:
     return prompts.get(name).text
 
 
-def _state(prompts: PromptRegistry, open_keys: list[str]) -> dict[str, Any]:
-    nl = _p(prompts, "newline")
+SCRIPT_KEYS = ["zugang_datum", "betriebsrat", "abfindungsangebot"]
+
+
+def _state(
+    prompts: PromptRegistry, open_keys: list[str], recorded: list[str] | None = None
+) -> dict[str, Any]:
+    """The agent's state: open = missing required points; ``recorded`` defaults to every
+    scripted point that is not open (so an optional point counts as answered)."""
+    nl, sep = _p(prompts, "newline"), _p(prompts, "separator")
+    if recorded is None:
+        recorded = [k for k in SCRIPT_KEYS if k not in open_keys]
+    facts = "".join(k + sep + "sicher" + sep + "x" + nl for k in recorded)
     content = (
         _p(prompts, "state_facts_header")
-        + _p(prompts, "none")
-        + nl
+        + (facts or _p(prompts, "none") + nl)
         + _p(prompts, "state_open_header")
         + "".join(k + nl for k in open_keys)
         + _p(prompts, "state_documents_header")
@@ -91,8 +104,14 @@ def _client(prompts: PromptRegistry, text: str) -> dict[str, Any]:
     return {"role": "user", "content": block}
 
 
-def _intake(prompts: PromptRegistry, open_keys: list[str], *history: dict[str, Any]) -> WireRequest:
-    messages = [{"role": "system", "content": "system"}, _state(prompts, open_keys), *history]
+def _intake(
+    prompts: PromptRegistry,
+    open_keys: list[str],
+    *history: dict[str, Any],
+    recorded: list[str] | None = None,
+) -> WireRequest:
+    state = _state(prompts, open_keys, recorded)
+    messages = [{"role": "system", "content": "system"}, state, *history]
     return WireRequest(case_id="c", purpose="intake_turn", messages=messages)
 
 
@@ -164,6 +183,29 @@ def test_dont_know_is_recorded_as_unknown(
         )
     )
     assert _calls(step)[0][1]["certainty"] == "unbekannt"
+
+
+def test_optional_points_are_asked_after_the_required_ones(
+    respond: ScriptResponder, prompts: PromptRegistry
+) -> None:
+    """D3 rehearsal: the state lists only missing required points, so the optional severance
+    question was never asked offline and the report had no Abfindung."""
+    recorded = ["zugang_datum", "betriebsrat"]
+    step = respond(
+        _intake(prompts, [], _client(prompts, "Hallo"), _tool_round(), recorded=recorded)
+    )
+    assert "Wurde Ihnen eine Abfindung angeboten?" in step.text
+    answered = respond(
+        _intake(
+            prompts,
+            [],
+            {"role": "assistant", "content": "Wurde Ihnen eine Abfindung angeboten?"},
+            _client(prompts, "Ja, per E-Mail."),
+            recorded=recorded,
+        )
+    )
+    answer = {"key": "abfindungsangebot", "value": "Ja, per E-Mail.", "certainty": "sicher"}
+    assert _calls(answered) == [("record_fact", answer)]
 
 
 def test_when_nothing_is_open_the_closing_follows(

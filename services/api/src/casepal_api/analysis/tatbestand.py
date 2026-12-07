@@ -52,6 +52,13 @@ class Entry:
         }
 
 
+_ACCUMULATING = frozenset({"sonstiges", QUESTION_KEY})
+
+
+def _side(f: Fact) -> str:
+    return "document" if f.source_kind == "document" else "client"
+
+
 def _source(f: Fact) -> str:
     text = _SOURCE.get(f.source_kind, f.source_kind)
     if f.source_kind == "document" and f.source_page:
@@ -90,11 +97,33 @@ def build(
         elif f.certainty == "unbekannt":
             entry.reasons.append("unbekannt")
         if f.key in EMPLOYER_POSITION_KEYS:
-            entry.reasons.append("Darstellung des Arbeitgebers (laut Mandant), streitig")
-        for old in superseded:
-            if old.key == f.key and old.source_kind != f.source_kind and old.value != f.value:
-                entry.reasons.append(f"abweichend: {_source(old)}: {old.value}")
-                break
+            told = "laut Unterlage" if f.source_kind == "document" else "laut Mandant"
+            entry.reasons.append(f"Darstellung des Arbeitgebers ({told}), streitig")
+        # A document's statement and the client's account stand side by side (neither replaces
+        # the other); where they differ, both are disputed and each names the other.
+        other = next(
+            (
+                o
+                for o in current
+                if o.key == f.key
+                and o.id != f.id
+                and _side(o) != _side(f)
+                and o.value != f.value
+                and f.key not in _ACCUMULATING
+            ),
+            None,
+        )
+        if other is None:
+            other = next(
+                (
+                    o
+                    for o in superseded
+                    if o.key == f.key and o.source_kind != f.source_kind and o.value != f.value
+                ),
+                None,
+            )
+        if other is not None:
+            entry.reasons.append(f"abweichend: {_source(other)}: {other.value}")
         (disputed if entry.reasons else undisputed).append(entry)
 
     def chrono(e: Entry) -> tuple[int, str, int]:

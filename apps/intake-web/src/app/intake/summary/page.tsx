@@ -6,7 +6,13 @@ import { useCallback, useEffect, useState } from "react";
 import { errorMessage, t } from "@/i18n";
 import { ApiError, intakeApi } from "@/lib/api";
 
-type FactView = { id: string; value: string; certainty: string; corrected: boolean };
+type FactView = {
+  id: string;
+  value: string;
+  certainty: string;
+  corrected: boolean;
+  from_document: boolean;
+};
 type Item = { key: string; label: string; required: boolean; facts: FactView[] };
 type Summary = {
   items: Item[];
@@ -107,6 +113,7 @@ export default function SummaryPage() {
                   {f.value}
                   {f.certainty !== "sicher" && <span className="badge"> {t(`summary.certainty.${f.certainty}`)}</span>}
                   {f.corrected && <span className="badge"> {t("summary.corrected")}</span>}
+                  {f.from_document && <span className="badge"> {t("summary.from_document")}</span>}
                 </p>
               ))}
               {editing === item.key ? (

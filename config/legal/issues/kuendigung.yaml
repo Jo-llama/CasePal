@@ -91,7 +91,7 @@ issues:
     norms: ["§ 1 KSchG", "§ 1a KSchG"]
     query: betriebsbedingte Kündigung Wegfall Arbeitsplatz unternehmerische Entscheidung Sozialauswahl Weiterbeschäftigung
     triggers:
-      - { fact: gruende, pattern: "betriebsbedingt|umstrukturier|restrukturier|wegfall|auftragsrückgang|auftragsmangel|schließung|stilllegung|stellenabbau|outsourc|verlagerung" }
+      - { fact: gruende, pattern: "betriebsbedingt|betriebliche (gründe|erfordernisse)|umstrukturier|restrukturier|neuorganis|reorganis|zusammengeleg|zusammenleg|wegfall|wegfäll|fällt\\b.{0,40}\\bweg\\b|entfällt|entfallen|auftragsrückgang|auftragsmangel|schließung|stilllegung|stellenabbau|outsourc|verlagerung" }
 
   - key: personenbedingt
     title: Personenbedingte Kündigung (Krankheit)
@@ -109,7 +109,9 @@ issues:
     norms: ["§ 102 BetrVG"]
     query: Anhörung Betriebsrat vor jeder Kündigung Unwirksamkeit ohne Anhörung Widerspruch Weiterbeschäftigung
     triggers:
-      - { fact: betriebsrat, pattern: "\\bja\\b|vorhanden|gibt es|haben einen|existiert", unless: "^\\s*(nein|kein|weiß nicht|unbekannt)" }
+      # any statement about the works council (also the employer's, "laut Unterlage"), unless
+      # there is none or the client does not know
+      - { fact: betriebsrat, pattern: "\\bja\\b|betriebsrat|vorhanden|gibt es|haben einen|existiert", unless: "^\\s*(nein|kein|weiß|weiss|unbekannt)|\\bkein(en)?\\s+betriebsrat" }
 
   - key: mutterschutz
     title: Sonderkündigungsschutz – Schwangerschaft und Mutterschutz

@@ -141,14 +141,24 @@ class ScriptResponder:
         return None
 
     def _open(self, messages: list[dict[str, Any]]) -> list[str]:
-        """Open keys from the agent's state message, in script order."""
+        """Scripted keys still to ask, in script order: the missing required points the agent's
+        state lists, and optional points that have no recorded fact yet (the state lists only
+        required ones, so the severance offer would otherwise never be asked)."""
+        facts_header = self._text("state_facts_header")
         header, end = self._text("state_open_header"), self._text("state_documents_header")
+        separator = self._prompts.get("separator").text
         for m in messages:
             text = str(m.get("content") or "")
             if m.get("role") == "system" and header in text:
+                facts = text.split(facts_header, 1)[-1].split(header, 1)[0]
+                recorded = {line.split(separator, 1)[0].strip() for line in facts.splitlines()}
                 section = text.split(header, 1)[1].split(end, 1)[0]
                 listed = {line.strip() for line in section.splitlines()}
-                return [q.key for q in self._script.questions if q.key in listed]
+                return [
+                    q.key
+                    for q in self._script.questions
+                    if q.key in listed or q.key not in recorded
+                ]
         return []
 
     def _client_text(self, content: str) -> str:

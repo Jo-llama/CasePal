@@ -60,6 +60,9 @@ def test_the_planted_issues_hold_on_every_demo_day(today: date) -> None:
     assert t.offer_sent <= today < t.offer_deadline < deadline.end
     assert t.letter < t.zugang
     assert t.br_informed + timedelta(days=7) > t.letter  # § 102 Abs. 2 BetrVG week not over
+    assert t.br_informed < t.letter
+    assert t.br_informed.weekday() < 5  # an employer informs the works council on a workday
+    assert t.letter.weekday() < 5
     assert t.notice_stated < t.notice_correct  # § 622 Abs. 2 Nr. 2 BGB: two months
     assert t.notice_correct.day == _last_day(t.notice_correct)
     assert t.years_of_service == 7
