@@ -130,7 +130,7 @@ export default function IntakeChatPage() {
   }
 
   /** Uploads every file first (the server processes them in parallel), then lets the assistant
-   * read them one after the other. Without a checklist item the server files each document by
+   * read them all and answer once. Without a checklist item the server files each document by
    * what it contains. */
   async function upload(files: File[], checklistKey: string | null) {
     setError(null);
@@ -152,13 +152,17 @@ export default function IntakeChatPage() {
           setUploading((n) => n - 1);
         }
       }
+      const ids: string[] = [];
       for (const start of uploaded) {
-        const doc = await waitUntilProcessed(start, setUploads);
-        if (doc.status === "ready" && !doc.checked) {
-          setNote(t("documents.checking"));
-          await runStream(`/documents/${doc.id}/check`, {});
-          setUploads((u) => u.map((d) => (d.id === doc.id ? { ...d, checked: true } : d)));
-        }
+        const doc = await waitUntilProcessed(start, setUploads); // the server works in parallel
+        if (doc.status === "ready" && !doc.checked) ids.push(doc.id);
+      }
+      if (ids.length > 0) {
+        // one answer for the whole drop; before the client has written anything, the assistant
+        // says what it read and asks what happened
+        setNote(t("documents.checking"));
+        await runStream("/documents/check", { document_ids: ids });
+        setUploads((u) => u.map((d) => (ids.includes(d.id) ? { ...d, checked: true } : d)));
       }
     } catch (e) {
       fail(e);

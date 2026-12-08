@@ -1,0 +1,59 @@
+# ADR-0027: No agent framework; the intake is steered by code and measured by an eval harness
+
+Status: accepted (2026-12-08). Builds on ADR-0002 (sealed prompt types) and ADR-0011/0012
+(deadlines and citations are code).
+
+## Context
+
+In the rehearsals the intake assistant asked about points a document had already answered ("Gab
+es Abmahnungen?" with the warning letter uploaded) and mixed up which document said what. Two
+remedies came up: an agent framework (LangGraph) to structure the conversation, and GraphRAG to
+give the assistant more knowledge.
+
+Both failures were failures of state and steering, not of knowledge: the model did not see which
+point a document had covered, and it chose the next question itself. The question space is small
+and known in advance (the template's points, about fifteen for a Kündigung).
+
+## Decision
+
+- **No agent framework (LangGraph, LangChain, LlamaIndex).** `tests/architecture` already forbids
+  importing them. The privacy boundary lives in the type system: model calls only through
+  `casepal_llm.LLMClient`, content only as `TrustedPrompt`, `VerifiedPseudonymisedText`,
+  `ModelOutput` or `PublicLegalText`. These frameworks pass prompts as plain strings and would
+  route around that boundary. What they offer CasePal has already:
+
+  | Framework feature | CasePal |
+  |---|---|
+  | State, checkpoints | Facts, messages and requests in Postgres; the state is rebuilt every round |
+  | Resume after a failure | Follows from that: a round holds no state of its own |
+  | Tool loop | `IntakeAgent._rounds`, tools checked by code |
+  | Concurrency | Per-case locks (`CaseLocks`) |
+  | Human in the loop | The client confirms the summary, the lawyer reviews the report |
+
+  Their checkpoint stores would also be one more place holding case content that must be
+  encrypted, audited and purged on retention.
+- **No GraphRAG for the intake.** It retrieves across large unstructured corpora; the intake
+  needs a short list of points and what each document says about them. For the legal analysis the
+  points of law and their norms are config (`config/legal/issues/`); a graph may be reconsidered
+  there if that stops being enough.
+- **Steering by code, phrasing by the model.** The state sent each round marks open points that a
+  document already covers ("nur bestätigen lassen") and lists the uploaded documents by type; the
+  answer after reading documents gets what was read, grouped by document. The next step is a
+  question planner: a pure function of the facts and a dependency config in the template
+  (`betriebsrat` → its hearing date, `abfindungsangebot` → its deadline and form) that picks the
+  next point, deadline-relevant points first. The model then only words that question.
+- **An eval harness measures the questioning.** Synthetic client personas play conversations
+  through the agent (`tests/eval`), and the report counts questions about points already covered,
+  rounds until every required point is recorded, missing deadline-relevant points, and any
+  assessment or advice the assistant must not give. Prompt and planner changes are judged against
+  it.
+
+## Consequences
+
+- The agent loop stays a few hundred lines of our own code that the architecture tests can see
+  through. Features such as multi-day workflows with approvals would need their own design (the
+  job queue and tables first) rather than a framework.
+- The planner and the dependency config are still to be built; until then the model chooses the
+  order of questions within the marked state.
+- Whether the planner asks better than the model alone is decided by the eval report, not by
+  opinion.

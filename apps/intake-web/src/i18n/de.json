@@ -64,7 +64,7 @@
   "documents.status.infected": "abgelehnt: Die Datei wurde als schädlich erkannt und gelöscht.",
   "documents.status.rejected": "abgelehnt: Dateityp oder Datei nicht lesbar.",
   "documents.status.blocked_review": "wird kurz manuell geprüft.",
-  "documents.checking": "Der Assistent liest die Unterlage …",
+  "documents.checking": "Der Assistent liest Ihre Unterlagen …",
   "documents.drop": "Unterlagen hierher ziehen",
   "documents.or": "oder",
   "documents.choose": "Dateien auswählen",

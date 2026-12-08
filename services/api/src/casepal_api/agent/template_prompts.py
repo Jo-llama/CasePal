@@ -61,4 +61,7 @@ def register_all(registry: PromptRegistry, templates: TemplateRegistry) -> None:
         for d in t.documents:
             registry.register_static(f"doc/{t.id}/{d.key}", f"- {d.key}: {d.label}\n")
             registry.register_static(f"doc_label/{t.id}/{d.key}", f"Unterlage: {d.label}\n")
+        for dt in t.document_types:
+            registry.register_static(f"doc_type/{t.id}/{dt.key}", f"- {dt.label}\n")
     registry.register_static("doc_label/other", "Unterlage: sonstiges Dokument\n")
+    registry.register_static("doc_type/other", "- sonstiges Dokument\n")
