@@ -8,6 +8,11 @@ const apiUrl = process.env.CASEPAL_API_URL ?? "http://localhost:8000";
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   output: "standalone",
+  experimental: {
+    // The rewrite proxy drops a request after this long without bytes (default 30 s); some
+    // staff calls wait on the model or on a reveal.
+    proxyTimeout: 300_000,
+  },
   async rewrites() {
     // Same origin: the bearer token is attached by the page, never stored in a cookie.
     return [
