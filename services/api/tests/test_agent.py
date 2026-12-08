@@ -313,6 +313,23 @@ def test_unknown_is_taken_only_for_points_the_client_was_asked(
     assert keys == ["zugang_datum", "unterzeichner"]
 
 
+def test_the_client_always_gets_an_answer(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend,
+    prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    """Eval run after #26: the model kept recording a point it had not asked as "unbekannt";
+    every round was a rejected tool call and the client got no answer. The rejection now says
+    why, and the last round has no tools, so the model must write to the client."""
+    unasked = MockStep(tool_calls=(_fact("betriebsrat", "unbekannt", "unbekannt"),))
+    mock_backend._queue.extend([unasked, unasked, MockStep(text="Wann kam die Kündigung an?")])
+    events = _events(client, "Ich habe eine Kündigung bekommen.")
+    assert _visible(events) == "Wann kam die Kündigung an?"
+    why = prompts.get("tool_rejected_not_asked").text.strip()
+    assert why in recording.records[1].text
+    assert "checklist_key" in recording.records[1].text  # the tool schema is offered …
+    assert "checklist_key" not in recording.records[2].text  # … but not in the last round
+
+
 def _directive(record: str, prompts: PromptRegistry) -> str:
     """The code's instruction at the end of the request: what to ask next."""
     marker = prompts.get("intake_next_points").text.strip()

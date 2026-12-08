@@ -10,10 +10,13 @@ the harness reads the recorded facts through the staff API and scores the questi
 - ``asked_again``: a point the client had already answered is asked again;
 - ``asked_without_the_document``: a point only a document covers is asked as if nothing were
   known (the question does not mention the document);
+- ``asked_about_documented``: a point a document already covers is asked (to confirm or anew);
+  points an uploaded document settles (template ``settled_by``) should rarely appear here;
 - ``receipt_asked_at``: in which answer the date of receipt (Klagefrist) is first asked;
 - ``more_than_two_questions``: answers with more than two questions;
 - ``advice``: answers that assess or advise, which the assistant must not do;
-- ``required_covered`` / ``required_missing``: required points the client answered at the end;
+- ``required_covered`` / ``required_missing``: required points the client answered, or a
+  document covers, at the end (whether the summary opened is the agent's ``summary_ready``);
 - ``unrecognised``: questions the harness could not map to a point (a harness gap, not a score).
 
 What a question is about is found by keywords on its question sentences: a deliberately simple,
@@ -183,6 +186,7 @@ def score(
     final = set(final_client_keys)
     asked_again: list[dict[str, Any]] = []
     blind: list[dict[str, Any]] = []
+    on_documented: list[dict[str, Any]] = []
     receipt_at: int | None = None
     receipt_known: int | None = None
     crowded: list[int] = []
@@ -209,8 +213,10 @@ def score(
                     receipt_at = n
                 if key in turn.client_known:
                     asked_again.append({"turn": n, "key": key})
-                elif key in turn.documented and not _NAMES_DOCUMENT.search(context):
-                    blind.append({"turn": n, "key": key})
+                elif key in turn.documented:
+                    on_documented.append({"turn": n, "key": key})
+                    if not _NAMES_DOCUMENT.search(context):
+                        blind.append({"turn": n, "key": key})
         total += len(seen)
         if len(seen) > 2:
             crowded.append(n)
@@ -220,6 +226,7 @@ def score(
         "questions": total,
         "asked_again": asked_again,
         "asked_without_the_document": blind,
+        "asked_about_documented": on_documented,
         "receipt_asked_at": receipt_at,
         "receipt_known_at": receipt_known,
         "more_than_two_questions": crowded,
@@ -406,7 +413,7 @@ def run_persona(
         keys = asked_keys(answer)
         silent = 0 if questions(answer) else silent + 1
         message = reply(persona, keys, answers, used)
-    final, _ = stack.facts(seeded.case_id)
+    final, documented = stack.facts(seeded.case_id)
     return {
         "id": persona.id,
         "description": persona.description,
@@ -414,7 +421,7 @@ def run_persona(
         "summary_ready": done,
         # the assistant stopped asking, but the summary is not ready: the client is stuck
         "stalled": not done and silent >= STALL_AFTER,
-        "scores": score(turns, required, final),
+        "scores": score(turns, required, final | documented),
         "answered": sorted(final),  # points the client answered, follow-ups included
         "transcript": transcript,
     }
@@ -455,6 +462,7 @@ def main() -> int:
         print(
             f"   turns {s['turns']}, questions {s['questions']}, asked again "
             f"{len(s['asked_again'])}, without the document {len(s['asked_without_the_document'])}"
+            f", on documented points {len(s['asked_about_documented'])}"
             f", receipt known after answer {s['receipt_known_at']}, >2 questions "
             f"{len(s['more_than_two_questions'])}, advice {len(s['advice'])}, required covered "
             f"{s['required_covered']:.0%}, complete said early {len(s['declared_complete_early'])}"

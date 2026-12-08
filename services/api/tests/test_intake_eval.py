@@ -72,6 +72,13 @@ def test_follow_up_points_are_recognised() -> None:
     ]
 
 
+def test_questions_about_points_a_document_covers_are_counted() -> None:
+    # Documents first: what the uploaded letter already shows should rarely be asked again.
+    text = "Laut Kündigungsschreiben hat Frau [PERSON_5] unterschrieben. Stimmt das?"
+    result = score([_turn(text, documented={"unterzeichner"})], REQUIRED, final_client_keys=set())
+    assert result["asked_about_documented"] == [{"turn": 1, "key": "unterzeichner"}]
+
+
 def test_a_confirmation_belongs_to_the_statement_it_asks_about() -> None:
     # Second live run: points a document answers are put to the client to confirm.
     text = (

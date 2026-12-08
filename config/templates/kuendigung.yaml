@@ -1,8 +1,11 @@
 # Case-type template (config, not code). Facts to establish, follow-up hints, documents.
+# settled_by: document types (below) that show the point themselves; an uploaded document of
+# such a type answers it and the client is not asked again. Not for what the employer merely
+# asserts (works council heard) or what only the client knows (receipt, head count).
 # short: label in the lawyer's report. The agent may only record facts under these keys (plus "sonstiges" and
 # "rechtsfrage_mandant"). Values are free text; dates as TT.MM.JJJJ.
 id: kuendigung
-version: 3
+version: 4
 area_of_law: arbeitsrecht
 title:
   de: "Arbeitsrecht – Kündigung"
@@ -24,21 +27,25 @@ facts:
     required: true
     label: "In welcher Form kam die Kündigung?"
     hint: "Schriftlich mit Originalunterschrift, als Kopie/Scan, per E-Mail, WhatsApp oder nur mündlich?"
+    settled_by: [kuendigung]
   - key: unterzeichner
     short: "Unterzeichner"
     required: true
     label: "Wer hat die Kündigung unterschrieben?"
     hint: "Name/Funktion (Geschäftsführung, Personalabteilung, Vorgesetzte). War eine Vollmacht beigefügt?"
+    settled_by: [kuendigung]
   - key: kuendigungsart
     short: "Art der Kündigung"
     required: true
     label: "Welche Art von Kündigung?"
     hint: "Ordentlich (mit Frist), fristlos/außerordentlich, Änderungskündigung? Zu welchem Datum soll das Arbeitsverhältnis enden?"
+    settled_by: [kuendigung]
   - key: beschaeftigt_seit
     short: "Beschäftigt seit"
     required: true
     label: "Seit wann sind Sie im Betrieb beschäftigt?"
     hint: "Beginn des Arbeitsverhältnisses; Unterbrechungen, Übernahme von einem früheren Arbeitgeber?"
+    settled_by: [arbeitsvertrag, gehaltsabrechnung]
   - key: betriebsgroesse
     short: "Betriebsgröße"
     required: true
@@ -63,11 +70,13 @@ facts:
     required: true
     label: "Wurden Gründe für die Kündigung genannt?"
     hint: "Welche, von wem, schriftlich oder mündlich? Nicht bewerten, nur festhalten."
+    settled_by: [kuendigung]
   - key: abmahnungen
     short: "Abmahnungen"
     required: true
     label: "Gab es vorher Abmahnungen?"
     hint: "Wann, weshalb, schriftlich? Haben Sie sie unterschrieben oder widersprochen?"
+    settled_by: [abmahnung]
   - key: sonderkuendigungsschutz
     short: "Besonderer Kündigungsschutz"
     required: true
@@ -78,16 +87,19 @@ facts:
     required: true
     label: "Welche Art von Arbeitsvertrag haben Sie?"
     hint: "Unbefristet/befristet, Vollzeit/Teilzeit, Probezeit noch nicht vorbei?"
+    settled_by: [arbeitsvertrag]
   - key: bruttogehalt
     short: "Bruttomonatsgehalt"
     required: true
     label: "Wie hoch ist Ihr monatliches Bruttogehalt ungefähr?"
     hint: "Ungefährer Betrag; feste Zulagen erwähnen."
+    settled_by: [gehaltsabrechnung]
   - key: abfindungsangebot
     short: "Abfindungs-/Aufhebungsangebot"
     required: false
     label: "Wurde Ihnen eine Abfindung oder ein Aufhebungsvertrag angeboten?"
     hint: "Was genau? Haben Sie schon etwas unterschrieben?"
+    settled_by: [aufhebungsangebot]
   - key: abfindung_frist
     short: "Frist des Angebots"
     required: true
