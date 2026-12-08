@@ -361,32 +361,78 @@ def revoke_invitation(
 
 
 @router.get("/cases/{case_id}/documents")
-def list_documents(case_id: str, svc: Svc, principal: Staff) -> dict[str, list[dict[str, object]]]:
+def list_documents(
+    case_id: str, svc: Svc, principal: Staff, view: str = "pseudonymised"
+) -> dict[str, object]:
+    """Overview: the checklist with what arrived for each item, and per document its name,
+    item, receipt and the facts read from it. ``view=real``: handling lawyer only (vault)."""
+    _view(view)
     with svc.sessions.begin() as s:
-        _require(s, principal, case_id, write=False)
+        _require(s, principal, case_id, write=(view == "real"))
         case = s.get(Case, case_id)
-    template = svc.templates.get(case.template_id) if case else None
+        facts = s.scalars(
+            select(Fact)
+            .where(
+                Fact.case_id == case_id,
+                Fact.superseded_by.is_(None),
+                Fact.source_document_id.is_not(None),
+            )
+            .order_by(Fact.source_page, Fact.created_at)
+        ).all()
+        template = svc.templates.get(case.template_id) if case else None
+        fact_labels = {f.key: f.report_label for f in template.facts} if template else {}
+        by_document: dict[str, list[dict[str, object]]] = {}
+        for f in facts:
+            by_document.setdefault(f.source_document_id or "", []).append(
+                {
+                    "label": fact_labels.get(f.key, f.key),
+                    "value": f.value,
+                    "certainty": f.certainty,
+                    "page": f.source_page,
+                }
+            )
 
     def type_label(doc_type: str | None) -> str | None:
         spec = template.document_type(doc_type) if template and doc_type else None
         return spec.label if spec else None
 
-    return {
-        "documents": [
-            {
-                "id": d.id,
-                "checklist_key": d.checklist_key,
-                "type_label": type_label(d.doc_type),
-                "status": d.status,
-                "reason": d.reason,
-                "kind": d.kind,
-                "pages": d.page_count,
-                "size_bytes": d.size_bytes,
-                "sha256": d.sha256,
-            }
-            for d in svc.documents.for_case(case_id)
-        ]
-    }
+    def item_label(key: str | None) -> str | None:
+        spec = template.document(key) if template and key else None
+        return spec.label if spec else None
+
+    documents = svc.documents.for_case(case_id)
+    rows: list[dict[str, object]] = [
+        {
+            "id": d.id,
+            "checklist_key": d.checklist_key,
+            "checklist_label": item_label(d.checklist_key),
+            "type_label": type_label(d.doc_type),
+            "status": d.status,
+            "reason": d.reason,
+            "kind": d.kind,
+            "pages": d.page_count,
+            "size_bytes": d.size_bytes,
+            "sha256": d.sha256,
+            "received_at": d.created_at.isoformat(),
+            "facts": by_document.get(d.id, []),
+        }
+        for d in documents
+    ]
+    if view == "real":
+        mapping = _mapping(svc, principal, case_id, tokens_in(rows))
+        rows = reidentified(rows, mapping)
+        audit(svc).staff(
+            principal, "documents.viewed_real", case_id=case_id, tokens=sorted(mapping)
+        )
+    checklist = [
+        {
+            "key": item.key,
+            "label": item.label,
+            "documents": [d.id for d in documents if d.checklist_key == item.key],
+        }
+        for item in (template.documents if template else ())
+    ]
+    return {"view": view, "checklist": checklist, "documents": rows}
 
 
 @router.get("/cases/{case_id}/documents/{document_id}/redacted")
