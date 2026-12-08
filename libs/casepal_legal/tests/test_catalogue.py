@@ -65,6 +65,21 @@ def test_always_issues(catalogue: IssueCatalogue) -> None:
         ({"vertragsart": ["unbefristet ohne Probezeit"]}, set(), {"wartezeit"}),
         ({"vertragsart": ["nicht mehr in der Probezeit"]}, set(), {"wartezeit"}),
         ({"vertragsart": ["seit Ende der Probezeit unbefristet"]}, set(), {"wartezeit"}),
+        # demo report: the contract's Probezeit clause, but employed for years
+        (
+            {
+                "vertragsart": ["unbefristet, Vollzeit, Probezeit von sechs Monaten"],
+                "beschaeftigt_seit": ["01.03.2019"],
+                "zugang_datum": ["20.11.2026"],
+            },
+            set(),
+            {"wartezeit"},
+        ),
+        (  # without dates the clause still counts
+            {"vertragsart": ["Probezeit von sechs Monaten"]},
+            {"wartezeit"},
+            set(),
+        ),
         ({"sonderkuendigungsschutz": ["Ich bin schwanger (12. Woche)."]}, {"mutterschutz"}, set()),
         ({"weitere_umstaende": ["Ich bin in Elternzeit."]}, {"elternzeit"}, set()),
         ({"unterzeichner": ["Personalleiterin [PERSON_2], ohne Vollmacht"]}, {"vollmacht"}, set()),
