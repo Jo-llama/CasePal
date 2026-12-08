@@ -28,6 +28,9 @@ class NormRef:
     paragraph: str | None = None
 
 
+TENURE_FACTS = ("beschaeftigt_seit", "zugang_datum")
+
+
 @dataclass(frozen=True, slots=True)
 class Trigger:
     fact: str  # fact key or "*"
@@ -58,6 +61,16 @@ class Issue:
     always: bool = False
     triggers: tuple[Trigger, ...] = ()
     tenure_below_months: int | None = None
+    facts: tuple[str, ...] = ()  # facts the assessment rests on (config), besides the triggers
+
+    @property
+    def needed_facts(self) -> tuple[str, ...]:
+        """Fact keys this issue rests on: configured, trigger and tenure facts, in order."""
+        keys = list(self.facts)
+        keys += [t.fact for t in self.triggers if t.fact != "*"]
+        if self.tenure_below_months:
+            keys += TENURE_FACTS
+        return tuple(dict.fromkeys(keys))
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +127,7 @@ class IssueCatalogue:
                     always=bool(item.get("always", False)),
                     triggers=triggers,
                     tenure_below_months=item.get("tenure_below_months"),
+                    facts=tuple(str(f) for f in item.get("facts") or ()),
                 )
             )
         keys = [i.key for i in issues]
@@ -155,8 +169,9 @@ class IssueCatalogue:
 
     @staticmethod
     def _short_tenure(facts: Mapping[str, Sequence[str]], months: int) -> bool:
-        since = [d for v in facts.get("beschaeftigt_seit", ()) for d in parse_dates(v)]
-        received = [d for v in facts.get("zugang_datum", ()) for d in parse_dates(v)]
+        start, end = TENURE_FACTS
+        since = [d for v in facts.get(start, ()) for d in parse_dates(v)]
+        received = [d for v in facts.get(end, ()) for d in parse_dates(v)]
         if not since or not received:
             return False
         return _months_between(since[0], received[0]) < months

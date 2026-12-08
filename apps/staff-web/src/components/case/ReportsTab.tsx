@@ -19,6 +19,8 @@ type Assessment = {
   subsumtion: string;
   ergebnis: string;
   konfidenz: string;
+  konfidenz_modell?: string;
+  konfidenz_gruende?: string[];
   offene_fragen: string;
   citations: Citation[];
   unverified: number;
@@ -138,6 +140,12 @@ export function ReportsTab({ caseId, lawyer }: { caseId: string; lawyer: boolean
             <details key={a.issue}>
               <summary>
                 <strong>{a.title}</strong> – Konfidenz {a.konfidenz}
+                {a.konfidenz_modell && a.konfidenz_modell !== a.konfidenz && (
+                  <span className="note">
+                    {" "}
+                    (Modell: {a.konfidenz_modell} – {(a.konfidenz_gruende ?? []).join("; ")})
+                  </span>
+                )}
                 {a.unverified > 0 && <span className="badge error"> {a.unverified} nicht verifiziert</span>}
               </summary>
               <div className="prose">
