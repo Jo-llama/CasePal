@@ -45,7 +45,7 @@ from casepal_core.logging import get_logger
 from casepal_core.prompts import PromptRegistry, TrustedPrompt
 from casepal_core.sealed import restore
 from casepal_legal.catalogue import Issue, IssueCatalogue, Selected
-from casepal_legal.citations import CitationVerifier
+from casepal_legal.citations import CitationVerifier, strip_decisions
 from casepal_legal.deadlines import Deadline
 from casepal_legal.fassung import NEAR_MONTHS, Fassung, classify
 from casepal_legal.index.base import SearchFilters
@@ -59,6 +59,7 @@ REPORT_VERSION = 1
 GUTACHTEN = "gutachten"
 FIELDS = ("obersatz", "voraussetzungen", "subsumtion", "ergebnis", "konfidenz", "offene_fragen")
 CONFIDENCE = ("hoch", "mittel", "niedrig")
+DECISION_KINDS = frozenset({"file_number", "ecli"})
 DECISIONS_PER_ISSUE = 3
 EXTRA_NORMS_PER_ISSUE = 2
 MAX_SOURCES = 16
@@ -455,6 +456,25 @@ class AnalysisEngine:
         provided = [s.chunk for s in sealed]
         body = "\n".join(texts[f] for f in FIELDS if f != "konfidenz")
         checked = await self._verifier.check(body, provided, on=stichtag)
+        # A decision not in the index came from the model's memory, not from the sources it was
+        # given: it leaves the text and is listed apart, unchecked (ADR-0011).
+        unchecked = [
+            c for c in checked if c.citation.kind in DECISION_KINDS and c.reason == "not_in_index"
+        ]
+        apart: list[dict[str, str]] = []
+        if unchecked:
+            values = [c.citation.value or "" for c in unchecked]
+            removed: list[str] = []
+            for f in FIELDS:
+                if f != "konfidenz":
+                    texts[f], gone = strip_decisions(texts[f], values)
+                    removed += [r for r in gone if r not in removed]
+            for c in unchecked:
+                value = " ".join((c.citation.value or "").split())
+                raw = next((r for r in removed if value in " ".join(r.split())), value)
+                apart.append({"display": c.display, "raw": raw})
+            body = "\n".join(texts[f] for f in FIELDS if f != "konfidenz")
+            checked = await self._verifier.check(body, provided, on=stichtag)
         unverified = sum(1 for c in checked if c.status != "verified")
         _log.info(
             "analysis.issue",
@@ -475,6 +495,7 @@ class AnalysisEngine:
             **{f: texts[f] for f in FIELDS},
             "citations": [c.as_dict() for c in checked],
             "unverified": unverified,
+            "entscheidungen_ungeprueft": apart,
             "sources": [{"label": s.label, "chunk_id": s.chunk.id} for s in sealed],
             "sources_excluded": len(sources.sealed.excluded),
         }
@@ -622,6 +643,15 @@ class AnalysisEngine:
                     {
                         "kind": "unverified_citations",
                         "text": f"{a['unverified']} nicht verifizierte Zitate: {a['title']}",
+                    }
+                )
+            if a.get("entscheidungen_ungeprueft"):
+                gaps.append(
+                    {
+                        "kind": "unchecked_decisions",
+                        "text": f"{len(a['entscheidungen_ungeprueft'])} vom Modell zusätzlich "
+                        f"genannte Entscheidung(en) ohne Beleg, aus dem Text entfernt: "
+                        f"{a['title']}",
                     }
                 )
             for norm in a["norms_missing_in_index"]:

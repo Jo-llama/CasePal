@@ -11,6 +11,7 @@ import json
 import zipfile
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pypdfium2 as pdfium
@@ -29,6 +30,8 @@ from casepal_llm.interceptor import RecordingBackend
 from casepal_llm.testing import MockStep, ScriptedBackend, WireToolCall, hashed_embedding
 
 from .conftest import SNAPSHOT, Auth, Clock, H, Invite
+
+PROMPTS = Path(__file__).resolve().parents[3] / "prompts" / "de"
 
 LAWYER = StaffRole.HANDLING_LAWYER
 ASSISTANT = StaffRole.ASSISTANT
@@ -445,12 +448,33 @@ def test_fabricated_citations_are_flagged(
     status = {c["display"]: (c["status"], c["reason"]) for c in klagefrist["citations"]}
     assert status["§ 4 KSchG"] == ("verified", "found")
     assert status["§ 999 BGB"] == ("unverified", "not_in_index")
-    assert status["9 AZR 111/11"] == ("unverified", "not_in_index")
     assert status["BAG, Urteil vom 12.03.2024 – 2 AZR 977/99"][0] == "verified"
     quote = next(c for c in klagefrist["citations"] if c["kind"] == "quote")
     assert quote["status"] == "verified"
-    assert klagefrist["unverified"] == 2
+    assert klagefrist["unverified"] == 1
     assert any(g["kind"] == "unverified_citations" for g in report["luecken"])
+
+    # a decision not in the index came from the model's memory: out of the text, listed apart
+    assert "9 AZR 111/11" not in status
+    assert klagefrist["voraussetzungen"] == "Vgl. § 999 BGB sowie BAG 2 AZR 977/99."
+    assert klagefrist["entscheidungen_ungeprueft"] == [
+        {"display": "9 AZR 111/11", "raw": "BAG 9 AZR 111/11"}
+    ]
+    assert any(g["kind"] == "unchecked_decisions" for g in report["luecken"])
+    lawyer = auth("lawyer-1", LAWYER)
+    report_id, _ = _report(client, auth, session.case_id)
+    pdf = client.get(
+        f"/staff/cases/{session.case_id}/reports/{report_id}/export.pdf", headers=lawyer
+    )
+    text = _pdf_text(pdf.content)
+    assert "Vom Modell zusätzlich genannt" in text
+    assert "9 AZR 111/11" in text
+
+
+def test_the_prompt_forbids_decisions_from_memory() -> None:
+    system = (PROMPTS / "analysis_system.md").read_text(encoding="utf-8")
+    assert "aus dem Gedächtnis" in system
+    assert "entfernt" in system
 
 
 def test_model_failure_marks_the_report_failed(

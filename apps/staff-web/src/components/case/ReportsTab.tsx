@@ -22,6 +22,7 @@ type Assessment = {
   offene_fragen: string;
   citations: Citation[];
   unverified: number;
+  entscheidungen_ungeprueft?: { display: string; raw: string }[];
 };
 type Report = {
   summary: { fristen: { title: string; end_text: string; urgent: boolean; expired: boolean }[] };
@@ -162,6 +163,21 @@ export function ReportsTab({ caseId, lawyer }: { caseId: string; lawyer: boolean
                     </li>
                   ))}
                 </ul>
+                {a.entscheidungen_ungeprueft && a.entscheidungen_ungeprueft.length > 0 && (
+                  <div className="note">
+                    <p>
+                      Vom Modell zusätzlich genannt, nicht im Index und daher aus dem Text entfernt (ungeprüft – vor
+                      Verwendung selbst nachprüfen):
+                    </p>
+                    <ul>
+                      {a.entscheidungen_ungeprueft.map((e) => (
+                        <li key={e.display} className="citation unchecked">
+                          ? {e.raw}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </details>
           ))}

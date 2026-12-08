@@ -125,6 +125,15 @@ def blocks(report: Mapping[str, Any], view: str) -> Iterator[tuple[str, str]]:
                     f"({REASON_TEXT.get(c['reason'], c['reason'])}{stand})"
                 ),
             )
+        apart = a.get("entscheidungen_ungeprueft") or []
+        if apart:
+            yield (
+                "small",
+                "Vom Modell zusätzlich genannt, nicht im Index und daher aus dem Text entfernt "
+                "(ungeprüft – vor Verwendung selbst nachprüfen):",
+            )
+            for e in apart:
+                yield "small", f"? {e['raw']}"
 
     yield "h1", "4. Fristen und Risiken"
     for d in report["fristen"]:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -74,6 +74,57 @@ def extract(text: str) -> list[Citation]:
         quoted = next(g for g in m.groups() if g)
         out.append(Citation("quote", m.group(0), m.start(), value=quoted))
     return sorted(out, key=lambda c: c.start)
+
+
+# ---- removing decisions the model named from memory -----------------------------------------
+
+_COURT = r"(?:BAG|BVerfG|BGH|BSG|BVerwG|EuGH|(?:LAG|ArbG)\s+[A-ZÄÖÜ][\wäöüß.-]*)"
+_DATE = r"\d{1,2}\.\s?\d{1,2}\.\s?\d{4}"
+_DECISION_PREFIX = (
+    rf"(?:{_COURT}\s*,?\s*(?:(?:Urteil|Urt\.|Beschluss|Beschl\.)\s+)?(?:vom\s+)?"
+    rf"(?:{_DATE}\s*[-–—]\s*)?)?"
+)
+_DECISION_SUFFIX = (
+    r"(?:\s*\([A-Z]\))?(?:,?\s*Rn\.\s*\d+(?:\s*(?:,|–|-|und|bis)\s*\d+)*(?:\s*ff?\.)?)?"
+)
+_GONE = "\x00"
+_LIST_SEP = r"(?:\s*[;,]\s*|\s+(?:und|sowie|oder)\s+)"
+_GONE_AFTER_SEP = re.compile(_LIST_SEP + _GONE)
+_GONE_BEFORE_SEP = re.compile(_GONE + _LIST_SEP)
+_GONE_BRACKET = re.compile(r"\s*\(\s*(?:vgl\.|siehe|s\.)?\s*" + _GONE + r"\s*\)")
+REMOVED_MARKER = "[ungeprüfte Entscheidung entfernt]"
+
+
+def strip_decisions(text: str, values: Iterable[str]) -> tuple[str, list[str]]:
+    """Take the named decisions (file numbers, ECLIs) out of ``text`` with court, date and Rn.
+
+    Returns the text and the removed passages as written. A decision in a list or bracket goes
+    with its separator; one in running text leaves a visible marker, so no sentence silently
+    changes its meaning.
+    """
+    cores = [
+        r"(?<![\w/])" + r"\s+".join(re.escape(part) for part in value.split()) + r"(?![\w/])"
+        for value in sorted(set(values), key=len, reverse=True)
+        if value.strip()
+    ]
+    if not cores:
+        return text, []
+    unit = re.compile(_DECISION_PREFIX + "(?:" + "|".join(cores) + ")" + _DECISION_SUFFIX)
+    removed: list[str] = []
+
+    def gone(m: re.Match[str]) -> str:
+        if m.group(0) not in removed:
+            removed.append(m.group(0))
+        return _GONE
+
+    out = unit.sub(gone, text)
+    if not removed:
+        return text, []
+    while _GONE_AFTER_SEP.search(out):
+        out = _GONE_AFTER_SEP.sub("", out)
+    out = _GONE_BEFORE_SEP.sub("", out)
+    out = _GONE_BRACKET.sub("", out)
+    return out.replace(_GONE, REMOVED_MARKER), removed
 
 
 # ---- verification ---------------------------------------------------------------------------

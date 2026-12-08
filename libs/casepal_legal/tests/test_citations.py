@@ -5,7 +5,7 @@ from fakes import GII, KSCHG_XML, NEURIS, neuris_decision
 
 from casepal_legal.adapters.gii import parse_gii
 from casepal_legal.adapters.neuris import parse_neuris_decision
-from casepal_legal.citations import CitationVerifier, extract
+from casepal_legal.citations import CitationVerifier, extract, strip_decisions
 from casepal_legal.config import GiiLaw
 from casepal_legal.index.memory import MemoryIndex
 from casepal_legal.model import IndexedChunk, build_chunks
@@ -34,6 +34,61 @@ def test_decisions_and_quotes() -> None:
     kinds = [c.kind for c in found]
     assert kinds == ["file_number", "ecli", "quote"]
     assert found[0].value == "9 AZR 901/99"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "removed"),
+    [
+        (  # the second of two in a bracket, with court, date and Randnummer
+            "Kenntnis (vgl. BAG 13.06.2019 – 6 AZR 459/18, Rn. 23; BAG 26.01.2017 – 6 AZR 442/16, "
+            "Rn. 23).",
+            "Kenntnis (vgl. BAG 13.06.2019 – 6 AZR 459/18, Rn. 23).",
+            ["BAG 26.01.2017 – 6 AZR 442/16, Rn. 23"],
+        ),
+        (  # the first in a bracket
+            "zulässig (vgl. BAG 2 AZR 356/21, BAG 2 AZR 541/09).",
+            "zulässig (vgl. BAG 2 AZR 541/09).",
+            ["BAG 2 AZR 356/21"],
+        ),
+        (  # the only one: the bracket goes
+            "vertragsgerecht zu erfüllen (vgl. BAG 18.01.2007 – 2 AZR 731/05).",
+            "vertragsgerecht zu erfüllen.",
+            ["BAG 18.01.2007 – 2 AZR 731/05"],
+        ),
+        (  # a source label stays
+            "willkürlich (vgl. BAG 2 AZR 379/12, Rn. 15; [Q11]).",
+            "willkürlich (vgl. [Q11]).",
+            ["BAG 2 AZR 379/12, Rn. 15"],
+        ),
+        (  # joined by a word
+            "Vgl. § 999 BGB und BAG 9 AZR 111/11 sowie BAG 2 AZR 977/99.",
+            "Vgl. § 999 BGB sowie BAG 2 AZR 977/99.",
+            ["BAG 9 AZR 111/11"],
+        ),
+        (  # in the running text: a visible marker instead of a broken sentence
+            "führen nach BAG, Urteil vom 13.06.2019 – 6 AZR 459/18 nicht zur Unwirksamkeit",
+            "führen nach [ungeprüfte Entscheidung entfernt] nicht zur Unwirksamkeit",
+            ["BAG, Urteil vom 13.06.2019 – 6 AZR 459/18"],
+        ),
+        (  # an ECLI
+            "So schon ECLI:DE:BAG:2019:130619.U.6AZR459.18.0.",
+            "So schon [ungeprüfte Entscheidung entfernt].",
+            ["ECLI:DE:BAG:2019:130619.U.6AZR459.18.0"],
+        ),
+    ],
+)
+def test_unchecked_decisions_are_taken_out_of_the_text(
+    text: str, expected: str, removed: list[str]
+) -> None:
+    unchecked = {"6 AZR 442/16", "2 AZR 356/21", "2 AZR 731/05", "2 AZR 379/12", "9 AZR 111/11"}
+    if "nach BAG" in text or "ECLI" in text:
+        unchecked = {"6 AZR 459/18", "ECLI:DE:BAG:2019:130619.U.6AZR459.18.0"}
+    assert strip_decisions(text, unchecked) == (expected, removed)
+
+
+def test_stripping_leaves_other_text_alone() -> None:
+    text = "Nach § 4 S. 1 KSchG (vgl. BAG 6 AZR 459/18) gilt die Frist."
+    assert strip_decisions(text, {"9 AZR 111/11"}) == (text, [])
 
 
 @pytest.fixture
