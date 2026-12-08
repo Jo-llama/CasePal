@@ -44,6 +44,8 @@ _log = get_logger("agent")
 
 HISTORY_LIMIT = 40
 MAX_TOOL_ROUNDS = 3
+# what a tool call is answered with (prompts/de)
+OK, REJECTED, REJECTED_NOT_ASKED = "tool_ok", "tool_rejected", "tool_rejected_not_asked"
 # The code names at most this many open points for each answer to the client (ADR-0027).
 POINTS_PER_ANSWER = 2
 ACCUMULATING_KEYS = frozenset({"sonstiges", "rechtsfrage_mandant"})
@@ -199,22 +201,47 @@ class IntakeAgent:
         return {f.key for f in facts if f.source_kind in CLIENT_SOURCES}
 
     @classmethod
-    def open_points(cls, facts: Sequence[Fact], template: CaseTemplate) -> list[str]:
-        """Required points the client has not answered, follow-ups included once the answers
-        call for them. Where the client answered the earlier point, only the client's answer
-        counts (one they did not know triggers nothing); where not yet, a document's statement
-        does, and the follow-up is put to the client to confirm (an offer's deadline found only
-        in an e-mail)."""
-        answered = cls._answered(facts)
+    def open_points(
+        cls,
+        facts: Sequence[Fact],
+        template: CaseTemplate,
+        doc_types: Mapping[str, str | None] | None = None,
+    ) -> list[str]:
+        """Required points not yet answered, follow-ups included once the answers call for
+        them. A point is answered by the client, or settled by a document of a type the template
+        names for it (``settled_by``: the letter shows its signer); ``doc_types`` maps document
+        ids to the type code found. Where the client answered the earlier point, only the
+        client's answer counts for a follow-up (one they did not know triggers nothing); where
+        not yet, a document's statement does, and the follow-up is put to the client to confirm
+        (an offer's deadline found only in an e-mail)."""
+        types = doc_types or {}
+        own = cls._answered(facts)
+        settled = {
+            f.key
+            for f in facts
+            if f.source_kind == "document"
+            and (spec := template.fact(f.key)) is not None
+            and types.get(f.source_document_id or "") in spec.settled_by
+        }
         values: dict[str, list[str]] = {}
         for f in facts:
-            own = f.source_kind in CLIENT_SOURCES
-            if f.certainty != "unbekannt" and own == (f.key in answered):
+            is_own = f.source_kind in CLIENT_SOURCES
+            if f.certainty != "unbekannt" and is_own == (f.key in own):
                 values.setdefault(f.key, []).append(f.value)
-        return template.open_points(answered, values)
+        return template.open_points(own | settled, values)
+
+    def _doc_types(self, case_id: str) -> dict[str, str | None]:
+        with self._sessions() as s:
+            rows = s.execute(
+                select(Document.id, Document.doc_type).where(Document.case_id == case_id)
+            )
+            return {i: t for i, t in rows}
+
+    def _open(self, case_id: str, template: CaseTemplate) -> list[str]:
+        return self.open_points(self.current_facts(case_id), template, self._doc_types(case_id))
 
     def summary_ready(self, case_id: str, template: CaseTemplate) -> bool:
-        if not self.open_points(self.current_facts(case_id), template):
+        if not self._open(case_id, template):
             return True
         return self._agent_rounds(case_id) >= template.max_rounds
 
@@ -289,7 +316,7 @@ class IntakeAgent:
                 nl,
             ]
         documented = {f.key for f in facts if f.source_kind == "document"}
-        missing = self.open_points(facts, template)
+        missing = self.open_points(facts, template, self._doc_types(case_id))
         parts.append(self._p("state_open_header"))
         for k in missing:
             parts.append(self._p(f"fact_key/{template.id}/{k}"))
@@ -356,6 +383,7 @@ class IntakeAgent:
         pending: list[ChatMessage],
         *,
         planned: Sequence[str] | None = None,
+        tools: bool = True,
     ) -> ChatRequest:
         """State is rebuilt every round (new facts); history is fixed at the start of the turn and
         this turn's model rounds travel as ``pending`` (so nothing is sent twice). ``planned``:
@@ -374,7 +402,7 @@ class IntakeAgent:
                 *pending,
                 *directive,
             ),
-            tools=tool_specs(template, self._prompts),
+            tools=tool_specs(template, self._prompts) if tools else (),
             max_output_tokens=800,
         )
 
@@ -384,7 +412,7 @@ class IntakeAgent:
         statement does not answer a point (ADR-0025); it is put to the client to confirm."""
         if self._agent_rounds(case_id) >= template.max_rounds:
             return []
-        return self.open_points(self.current_facts(case_id), template)[:POINTS_PER_ANSWER]
+        return self._open(case_id, template)[:POINTS_PER_ANSWER]
 
     def _next_points(
         self, case_id: str, template: CaseTemplate, keys: Sequence[str]
@@ -404,16 +432,19 @@ class IntakeAgent:
 
     def _run_tool(
         self, case_id: str, template: CaseTemplate, call: ToolCall, source: FactSource
-    ) -> tuple[bool, DocumentRequested | None]:
+    ) -> tuple[str, DocumentRequested | None]:
+        """Runs a tool call; returns the name of the prompt that answers it (``tool_ok``, or a
+        rejection that says why) and a document request to show the client."""
         try:
             args = self._llm.tool_arguments(call, case_id)
         except ValueError:
-            return False, None
+            return REJECTED, None
         if call.name == RECORD_FACT:
             return self._record_fact(case_id, template, args, source), None
         if call.name == REQUEST_DOCUMENT:
-            return self._request_document(case_id, template, args, source)
-        return False, None  # unknown tool: never executed
+            ok, doc = self._request_document(case_id, template, args, source)
+            return (OK if ok else REJECTED), doc
+        return REJECTED, None  # unknown tool: never executed
 
     def _record_fact(
         self,
@@ -421,21 +452,21 @@ class IntakeAgent:
         template: CaseTemplate,
         args: Mapping[str, ModelOutput],
         source: FactSource,
-    ) -> bool:
+    ) -> str:
         if set(args) != {"key", "value", "certainty"}:
-            return False
+            return REJECTED
         key, value, certainty = args["key"].text, args["value"], args["certainty"].text
         if key not in template.fact_keys or certainty not in CERTAINTIES:
-            return False
+            return REJECTED
         if source.kind == "document" and certainty == "unbekannt":
-            return False  # a document says something or nothing; only the person can not know
+            return REJECTED  # a document says something or nothing; only the person can not know
         if source.kind == "message" and certainty == "unbekannt" and key not in source.asked:
             # Only a point the client was asked can be one they do not know; a point their
             # message did not mention stays open (it would otherwise count as answered).
-            return False
+            return REJECTED_NOT_ASKED
 
         if not value.text.strip() or len(value.text) > MAX_VALUE_CHARS:
-            return False
+            return REJECTED
         with self._sessions.begin() as s:
             fact = Fact(
                 case_id=case_id,
@@ -465,7 +496,7 @@ class IntakeAgent:
         _log.info("fact.recorded", case_id=case_id, source=source.kind, status=key)
         if self._on_fact is not None:
             self._on_fact(case_id, key)
-        return True
+        return OK
 
     def _request_document(
         self,
@@ -583,11 +614,17 @@ class IntakeAgent:
         ends with the code's directive which open points to ask next."""
         stats = stats if stats is not None else _RoundStats()
         pending: list[ChatMessage] = []
-        for _ in range(MAX_TOOL_ROUNDS):
+        spoke = False
+        for n in range(MAX_TOOL_ROUNDS):
             stream = StreamReidentifier(mapping)
             result = None
             planned = self.plan(case_id, template) if plan else None
-            request = self._request(case_id, template, history, pending, planned=planned)
+            # The client always gets an answer: if nothing was said yet, the last round offers
+            # no tools, so the model must write (eval: rejected tool calls used up every round).
+            last_word = visible and not spoke and n == MAX_TOOL_ROUNDS - 1
+            request = self._request(
+                case_id, template, history, pending, planned=planned, tools=not last_word
+            )
             async for event in self._llm.stream(request):
                 if isinstance(event, TextDelta) and visible:
                     shown = stream.feed(event.text.text)
@@ -601,6 +638,7 @@ class IntakeAgent:
             if result is None:
                 break
             if visible and result.content.text.strip():
+                spoke = True
                 stats.said += result.content.text + "\n"
                 with self._sessions.begin() as s:
                     s.add(
@@ -621,15 +659,15 @@ class IntakeAgent:
                 ChatMessage(Role.ASSISTANT, (result.content,), tool_calls=result.tool_calls)
             )
             for call in result.tool_calls:
-                ok, doc = self._run_tool(case_id, template, call, source)
-                if ok and call.name == RECORD_FACT:
+                answer, doc = self._run_tool(case_id, template, call, source)
+                if answer == OK and call.name == RECORD_FACT:
                     stats.facts += 1
                 if doc is not None:
                     yield doc
                 pending.append(
                     ChatMessage(
                         Role.TOOL,
-                        (self._p("tool_ok" if ok else "tool_rejected"),),
+                        (self._p(answer),),
                         tool_call_id=call.id,
                     )
                 )

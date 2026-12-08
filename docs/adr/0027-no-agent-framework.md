@@ -56,6 +56,23 @@ and known in advance (the template's points, about fifteen for a Kündigung).
   triggers nothing. Where the client has not spoken to it yet, a document's statement triggers
   it, and the point is put to the client to confirm. Example: an offer whose deadline is only in
   an e-mail; the deadline can end before the deadline for the claim.
+- **What a document shows itself is not asked again.** A point can name the document types
+  that settle it (`settled_by`). Examples: the dismissal letter settles its form, signer, kind
+  and stated grounds; a payslip settles the salary; the warning settles the warning. A fact
+  read from an uploaded document of such a type answers the point. The type is found by code
+  in the pseudonymised text (`document.doc_type`), never by the model. This narrows ADR-0025
+  for these points only. Still put to the client are:
+  - what the employer merely asserts (the works council was heard);
+  - what a document cannot show (the day the letter arrived, the head count, special
+    protection, whether the client has signed an offer).
+  Documents first, the client was otherwise asked to confirm about ten points one by one. Live
+  (GPT-4.1), documents first went from 9 answers and 11–15 questions to 5 answers and 7
+  questions. Still asked: the works council, the offer's deadline, the head count, special
+  protection, and the salary that only the contract (not a payslip) stated.
+- **The client always gets an answer.** A rejected tool call is answered with the reason
+  (`tool_rejected_not_asked` for an "unbekannt" on a point not asked). If a turn has said
+  nothing to the client by its last round, that round offers no tools. In one eval run the
+  model kept repeating a rejected call until the rounds ran out, and the client got no answer.
 - **An eval harness measures the questioning.** `scripts/demo.sh eval`
   (`casepal_api.demo.intake_eval`) plays synthetic client personas against the running local
   stack: one tells the whole story first, one drops all documents before writing anything, one

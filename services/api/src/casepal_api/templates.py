@@ -33,6 +33,9 @@ class FactSpec:
     short: str = ""  # label in the lawyer's report ("Zugang der Kündigung")
     # a follow-up: asked (and, if required, required) only once a client's answer meets this
     ask_if: Trigger | None = None
+    # document types (document_types keys) whose statement on this point settles it: the
+    # document itself shows it (the letter its signer), so the client is not asked again
+    settled_by: tuple[str, ...] = ()
 
     @property
     def report_label(self) -> str:
@@ -140,6 +143,7 @@ def _parse(data: dict[str, Any]) -> CaseTemplate:
                 str(f.get("hint", "")),
                 str(f.get("short", "")),
                 _trigger(f["ask_if"]) if f.get("ask_if") else None,
+                tuple(str(k) for k in f.get("settled_by", ())),
             )
             for f in data.get("facts", [])
         ),
@@ -176,6 +180,12 @@ class TemplateRegistry:
                     raise ValueError(
                         f"ask_if of {spec.key} must name an earlier point in {path.name}"
                     )
+                for settling in spec.settled_by:
+                    if template.document_type(settling) is None:
+                        raise ValueError(
+                            f"settled_by of {spec.key}: unknown document type {settling} "
+                            f"in {path.name}"
+                        )
             for doc_type in template.document_types:
                 if doc_type.checklist and template.document(doc_type.checklist) is None:
                     raise ValueError(f"unknown checklist item {doc_type.checklist} in {path.name}")
