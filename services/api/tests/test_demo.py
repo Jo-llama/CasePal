@@ -133,7 +133,8 @@ def test_the_script_asks_every_template_point_in_order() -> None:
     template = TemplateRegistry().get("kuendigung")
     assert template is not None
     questions = _script()["questions"]
-    assert [q["key"] for q in questions] == [f.key for f in template.facts]
+    asked = [k for q in questions for k in (q["key"], *q.get("also", ()))]
+    assert asked == [f.key for f in template.facts]
     documents = {d.key for d in template.documents}
     requested = [q["document"] for q in questions if "document" in q]
     assert set(requested) == documents

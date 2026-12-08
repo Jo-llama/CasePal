@@ -570,10 +570,14 @@ class AnalysisEngine:
         excluded: int,
     ) -> list[dict[str, str]]:
         gaps: list[dict[str, str]] = []
-        have = {f.key for f in facts}
-        for spec in template.facts:
-            if spec.required and spec.key not in have:
-                gaps.append({"kind": "fact_missing", "text": f"Nicht erfasst: {spec.report_label}"})
+        values: dict[str, list[str]] = {}
+        for f in facts:
+            if f.certainty != "unbekannt":
+                values.setdefault(f.key, []).append(f.value)
+        for key in template.open_points({f.key for f in facts}, values):
+            spec = template.fact(key)
+            label = spec.report_label if spec else key
+            gaps.append({"kind": "fact_missing", "text": f"Nicht erfasst: {label}"})
         for f in facts:
             if f.certainty in ("vermutet", "unbekannt") and f.key != tatbestand.QUESTION_KEY:
                 fact_spec = template.fact(f.key)

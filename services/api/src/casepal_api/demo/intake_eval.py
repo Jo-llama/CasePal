@@ -50,6 +50,7 @@ TOPICS: dict[str, str] = {
     "beschaeftigt_seit": r"seit wann|\bbeschäftigt\b|eingestellt|angefangen|betriebszugehörigkeit",
     "betriebsgroesse": r"wie viele|mitarbeiter|beschäftigte\b|betriebsgr",
     "betriebsrat": r"\bbetriebsrats?\b",  # not "Betriebsratsamt" (special protection)
+    "betriebsrat_anhoerung": r"angehört|anhörung|beteiligt|stellung genommen|stellungnahme",
     "gruende": r"\bgr(?:ü|ue)nde?\b|begründ|\bwarum\b",
     "abmahnungen": r"abmahnung",
     "sonderkuendigungsschutz": r"schwanger|elternzeit|schwerbehind|kündigungsschutz\b|"
@@ -57,6 +58,9 @@ TOPICS: dict[str, str] = {
     "vertragsart": r"befristet|probezeit|\b(?:voll|teil)zeit\b",  # not "Teilzeitkräfte"
     "bruttogehalt": r"gehalt|brutto|verdien|\blohn",
     "abfindungsangebot": r"abfindung|aufhebung",
+    # not "bis wann soll das Arbeitsverhältnis enden" (kind of dismissal)
+    "abfindung_frist": r"annahmefrist|bis wann.{0,40}(?:angebot|annehmen|unterschreiben)|"
+    r"angebot.{0,40}bis wann",
     "arbeitssuchend_gemeldet": r"arbeitsu?s?uchend|agentur für arbeit",
     "weitere_umstaende": r"sonst noch|noch etwas|weitere umstände|gibt es noch",
 }
@@ -66,8 +70,9 @@ _TOPICS = {key: re.compile(pattern, re.IGNORECASE) for key, pattern in TOPICS.it
 _SUBSUMES: dict[str, tuple[str, ...]] = {
     "kuendigung_form": ("zugang_datum",),
     "gruende": ("kuendigung_form",),
-    "abmahnungen": ("kuendigung_form", "unterzeichner"),
+    "abmahnungen": ("kuendigung_form", "unterzeichner", "zugang_datum", "gruende"),
     "sonderkuendigungsschutz": ("betriebsrat",),
+    "betriebsrat_anhoerung": ("betriebsrat",),
 }
 # "Wenn ja: …" asks more about the question before it
 _FOLLOW_UP = re.compile(r"^(?:wenn|falls) (?:ja|nein)\b", re.IGNORECASE)
@@ -102,12 +107,14 @@ HANDOUT_TOPIC = {
     "beschaeftigt_seit": "Beschäftigt seit",
     "betriebsgroesse": "Betriebsgröße",
     "betriebsrat": "Betriebsrat",
+    "betriebsrat_anhoerung": "Betriebsrat",  # the sheet answers both in one
     "gruende": "Gründe",
     "abmahnungen": "Abmahnungen",
     "sonderkuendigungsschutz": "Sonderkündigungsschutz",
     "vertragsart": "Vertrag",
     "bruttogehalt": "Gehalt",
     "abfindungsangebot": "Abfindungsangebot",
+    "abfindung_frist": "Abfindungsangebot",
     "arbeitssuchend_gemeldet": "Arbeitsuchend gemeldet",
     "weitere_umstaende": "Sonstiges",
 }
@@ -408,6 +415,7 @@ def run_persona(
         # the assistant stopped asking, but the summary is not ready: the client is stuck
         "stalled": not done and silent >= STALL_AFTER,
         "scores": score(turns, required, final),
+        "answered": sorted(final),  # points the client answered, follow-ups included
         "transcript": transcript,
     }
 

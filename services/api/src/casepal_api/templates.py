@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from casepal_legal.catalogue import Trigger
 
 # Always available in every template, so the agent keeps exactly two tools (brief §3).
 EXTRA_FACT_KEYS = ("sonstiges", "rechtsfrage_mandant")
@@ -28,6 +31,8 @@ class FactSpec:
     label: str
     hint: str
     short: str = ""  # label in the lawyer's report ("Zugang der Kündigung")
+    # a follow-up: asked (and, if required, required) only once a client's answer meets this
+    ask_if: Trigger | None = None
 
     @property
     def report_label(self) -> str:
@@ -71,7 +76,22 @@ class CaseTemplate:
 
     @property
     def required_keys(self) -> tuple[str, ...]:
-        return tuple(f.key for f in self.facts if f.required)
+        """Points required in every case (follow-ups only once triggered: ``open_points``)."""
+        return tuple(f.key for f in self.facts if f.required and f.ask_if is None)
+
+    def open_points(
+        self, answered: Collection[str], values: Mapping[str, Sequence[str]]
+    ) -> list[str]:
+        """Required points not yet answered, in template order: the points required in every
+        case and the follow-ups whose condition the client's answers (``values``; answers the
+        client did not know left out) meet. Decided by code, never by the model (ADR-0027)."""
+        return [
+            f.key
+            for f in self.facts
+            if f.required
+            and f.key not in answered
+            and (f.ask_if is None or f.ask_if.matches(values))
+        ]
 
     def fact(self, key: str) -> FactSpec | None:
         return next((f for f in self.facts if f.key == key), None)
@@ -96,6 +116,15 @@ class CaseTemplate:
         return None
 
 
+def _trigger(entry: dict[str, Any]) -> Trigger:
+    unless = entry.get("unless")
+    return Trigger(
+        str(entry["fact"]),
+        re.compile(str(entry["pattern"]), re.IGNORECASE),
+        re.compile(str(unless), re.IGNORECASE) if unless else None,
+    )
+
+
 def _parse(data: dict[str, Any]) -> CaseTemplate:
     limits = data.get("limits", {})
     return CaseTemplate(
@@ -110,6 +139,7 @@ def _parse(data: dict[str, Any]) -> CaseTemplate:
                 str(f["label"]),
                 str(f.get("hint", "")),
                 str(f.get("short", "")),
+                _trigger(f["ask_if"]) if f.get("ask_if") else None,
             )
             for f in data.get("facts", [])
         ),
@@ -140,6 +170,12 @@ class TemplateRegistry:
             keys = template.fact_keys
             if len(set(keys)) != len(keys):
                 raise ValueError(f"duplicate fact keys in {path.name}")
+            for i, spec in enumerate(template.facts):
+                earlier = {f.key for f in template.facts[:i]}
+                if spec.ask_if is not None and spec.ask_if.fact not in earlier:
+                    raise ValueError(
+                        f"ask_if of {spec.key} must name an earlier point in {path.name}"
+                    )
             for doc_type in template.document_types:
                 if doc_type.checklist and template.document(doc_type.checklist) is None:
                     raise ValueError(f"unknown checklist item {doc_type.checklist} in {path.name}")

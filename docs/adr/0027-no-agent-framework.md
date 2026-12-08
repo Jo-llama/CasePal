@@ -44,9 +44,15 @@ and known in advance (the template's points, about fifteen for a Kündigung).
   with that directive (`intake_next_points`; `intake_next_none` once none is open or the rounds
   are used up). The model words the questions and puts a document's statement to the client to
   confirm. An answer that recorded nothing gets one silent check round (`intake_record_check`);
-  "I don't know" is recorded as `unbekannt` so it is not asked again. Still open: a dependency
-  config in the template (`betriebsrat` → its hearing date, `abfindungsangebot` → its deadline
-  and form).
+  "I don't know" is recorded as `unbekannt` so it is not asked again.
+- **Follow-ups are config.** A point of the template can carry `ask_if` (the trigger schema of
+  the points of law: `fact`, `pattern`, `unless`). It is required, and planned after the point it
+  follows, only once the answers meet it: `betriebsrat_anhoerung` once there is a works council,
+  `abfindung_frist` once there is an offer. Code checks the condition, never the model. Where
+  the client answered the earlier point, only their answer counts; an answer they did not know
+  triggers nothing. Where the client has not spoken to it yet, a document's statement triggers
+  it, and the point is put to the client to confirm. Example: an offer whose deadline is only in
+  an e-mail; the deadline can end before the deadline for the claim.
 - **An eval harness measures the questioning.** `scripts/demo.sh eval`
   (`casepal_api.demo.intake_eval`) plays synthetic client personas against the running local
   stack: one tells the whole story first, one drops all documents before writing anything, one
@@ -69,13 +75,18 @@ and known in advance (the template's points, about fifteen for a Kündigung).
   recorded" while points were open, and nothing gave advice. These runs also sharpened the
   harness. A confirmation ("Laut Schreiben … Stimmt das?") belongs to the statement before it.
   Words a question uses in passing ("schriftlich" in the warnings question) are not its point.
+- **With follow-ups (2026-12-08, GPT-4.1):** all three personas still reach the summary with
+  every required point answered (5, 9 and 7 answers). The hearing of the works council is recorded
+  wherever there is one, and not asked where the client does not know of one. The offer's
+  deadline is recorded from the story, and with documents first it is confirmed from the e-mail.
+  Without follow-ups it was never asked there.
 
 ## Consequences
 
 - The agent loop stays a few hundred lines of our own code that the architecture tests can see
   through. Features such as multi-day workflows with approvals would need their own design (the
   job queue and tables first) rather than a framework.
-- The dependency config is still to be built; until then follow-ups within a point (the works
-  council's hearing date) are left to the model.
+- A new follow-up is a template change (`ask_if`), reviewed like the points of law, plus an
+  entry in the demo script (`also`) and the harness topics.
 - Whether the planner asks better than the model alone is decided by the eval report, not by
   opinion.

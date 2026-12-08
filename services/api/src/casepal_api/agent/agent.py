@@ -196,9 +196,23 @@ class IntakeAgent:
         the person is still asked (their account may differ, e.g. on the works council)."""
         return {f.key for f in facts if f.source_kind in CLIENT_SOURCES}
 
+    @classmethod
+    def open_points(cls, facts: Sequence[Fact], template: CaseTemplate) -> list[str]:
+        """Required points the client has not answered, follow-ups included once the answers
+        call for them. Where the client answered the earlier point, only the client's answer
+        counts (one they did not know triggers nothing); where not yet, a document's statement
+        does, and the follow-up is put to the client to confirm (an offer's deadline found only
+        in an e-mail)."""
+        answered = cls._answered(facts)
+        values: dict[str, list[str]] = {}
+        for f in facts:
+            own = f.source_kind in CLIENT_SOURCES
+            if f.certainty != "unbekannt" and own == (f.key in answered):
+                values.setdefault(f.key, []).append(f.value)
+        return template.open_points(answered, values)
+
     def summary_ready(self, case_id: str, template: CaseTemplate) -> bool:
-        have = self._answered(self.current_facts(case_id))
-        if all(k in have for k in template.required_keys):
+        if not self.open_points(self.current_facts(case_id), template):
             return True
         return self._agent_rounds(case_id) >= template.max_rounds
 
@@ -261,9 +275,8 @@ class IntakeAgent:
                 value,  # type: ignore[list-item]  # verified by the wrapper
                 nl,
             ]
-        have = self._answered(facts)
         documented = {f.key for f in facts if f.source_kind == "document"}
-        missing = [k for k in template.required_keys if k not in have]
+        missing = self.open_points(facts, template)
         parts.append(self._p("state_open_header"))
         for k in missing:
             parts.append(self._p(f"fact_key/{template.id}/{k}"))
@@ -353,13 +366,12 @@ class IntakeAgent:
         )
 
     def plan(self, case_id: str, template: CaseTemplate) -> list[str]:
-        """The next points to ask, chosen by code (ADR-0027): the first required points of the
-        template the client has not answered, at most ``POINTS_PER_ANSWER``. A document's
+        """The next points to ask, chosen by code (ADR-0027): the first open points of the
+        template (``open_points``, follow-ups included), at most ``POINTS_PER_ANSWER``. A document's
         statement does not answer a point (ADR-0025); it is put to the client to confirm."""
         if self._agent_rounds(case_id) >= template.max_rounds:
             return []
-        have = self._answered(self.current_facts(case_id))
-        return [k for k in template.required_keys if k not in have][:POINTS_PER_ANSWER]
+        return self.open_points(self.current_facts(case_id), template)[:POINTS_PER_ANSWER]
 
     def _next_points(self, case_id: str, template: CaseTemplate) -> ChatMessage:
         keys = self.plan(case_id, template)
