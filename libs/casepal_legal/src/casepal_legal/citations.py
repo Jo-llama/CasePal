@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -76,6 +76,57 @@ def extract(text: str) -> list[Citation]:
     return sorted(out, key=lambda c: c.start)
 
 
+# ---- removing decisions the model named from memory -----------------------------------------
+
+_COURT = r"(?:BAG|BVerfG|BGH|BSG|BVerwG|EuGH|(?:LAG|ArbG)\s+[A-ZÄÖÜ][\wäöüß.-]*)"
+_DATE = r"\d{1,2}\.\s?\d{1,2}\.\s?\d{4}"
+_DECISION_PREFIX = (
+    rf"(?:{_COURT}\s*,?\s*(?:(?:Urteil|Urt\.|Beschluss|Beschl\.)\s+)?(?:vom\s+)?"
+    rf"(?:{_DATE}\s*[-–—]\s*)?)?"
+)
+_DECISION_SUFFIX = (
+    r"(?:\s*\([A-Z]\))?(?:,?\s*Rn\.\s*\d+(?:\s*(?:,|–|-|und|bis)\s*\d+)*(?:\s*ff?\.)?)?"
+)
+_GONE = "\x00"
+_LIST_SEP = r"(?:\s*[;,]\s*|\s+(?:und|sowie|oder)\s+)"
+_GONE_AFTER_SEP = re.compile(_LIST_SEP + _GONE)
+_GONE_BEFORE_SEP = re.compile(_GONE + _LIST_SEP)
+_GONE_BRACKET = re.compile(r"\s*\(\s*(?:vgl\.|siehe|s\.)?\s*" + _GONE + r"\s*\)")
+REMOVED_MARKER = "[ungeprüfte Entscheidung entfernt]"
+
+
+def strip_decisions(text: str, values: Iterable[str]) -> tuple[str, list[str]]:
+    """Take the named decisions (file numbers, ECLIs) out of ``text`` with court, date and Rn.
+
+    Returns the text and the removed passages as written. A decision in a list or bracket goes
+    with its separator; one in running text leaves a visible marker, so no sentence silently
+    changes its meaning.
+    """
+    cores = [
+        r"(?<![\w/])" + r"\s+".join(re.escape(part) for part in value.split()) + r"(?![\w/])"
+        for value in sorted(set(values), key=len, reverse=True)
+        if value.strip()
+    ]
+    if not cores:
+        return text, []
+    unit = re.compile(_DECISION_PREFIX + "(?:" + "|".join(cores) + ")" + _DECISION_SUFFIX)
+    removed: list[str] = []
+
+    def gone(m: re.Match[str]) -> str:
+        if m.group(0) not in removed:
+            removed.append(m.group(0))
+        return _GONE
+
+    out = unit.sub(gone, text)
+    if not removed:
+        return text, []
+    while _GONE_AFTER_SEP.search(out):
+        out = _GONE_AFTER_SEP.sub("", out)
+    out = _GONE_BEFORE_SEP.sub("", out)
+    out = _GONE_BRACKET.sub("", out)
+    return out.replace(_GONE, REMOVED_MARKER), removed
+
+
 # ---- verification ---------------------------------------------------------------------------
 
 
@@ -97,6 +148,7 @@ class CheckedCitation:
     title: str | None = None
     provided: bool = False  # was among the sources given to the model
     chunk_ids: tuple[str, ...] = field(default=())
+    excerpt: str | None = None  # the source text, shortened, to show where it is cited
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -109,7 +161,28 @@ class CheckedCitation:
             "version_date": self.version_date,
             "title": self.title,
             "provided": self.provided,
+            "excerpt": self.excerpt,
+            "highlight": self.citation.value if self.citation.kind == "quote" else None,
         }
+
+
+EXCERPT_CHARS = 1500
+
+
+def shorten(text: str, around: int | None = None) -> str:
+    """At most ``EXCERPT_CHARS`` (plus ellipses), starting a little before ``around``."""
+    text = text.strip()
+    if len(text) <= EXCERPT_CHARS:
+        return text
+    start = 0 if around is None else max(0, around - EXCERPT_CHARS // 3)
+    start = min(start, len(text) - EXCERPT_CHARS)
+    end = start + EXCERPT_CHARS
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
+def _excerpt(chunks: Sequence[IndexedChunk]) -> str:
+    ordered = sorted(chunks, key=lambda ch: ch.locator)
+    return shorten("\n".join(ch.text for ch in ordered))
 
 
 def _norm_display(c: Citation) -> str:
@@ -163,6 +236,7 @@ class CitationVerifier:
             title=first.heading,
             provided=any(ch.id in provided for ch in chunks),
             chunk_ids=tuple(ch.id for ch in chunks),
+            excerpt=_excerpt(chunks),
         )
 
     async def _decision(self, c: Citation, provided: set[str]) -> CheckedCitation:
@@ -185,6 +259,7 @@ class CitationVerifier:
             title=first.title,
             provided=any(ch.id in provided for ch in chunks),
             chunk_ids=tuple(ch.id for ch in chunks),
+            excerpt=_excerpt([ch for ch in chunks if ch.doc_key == first.doc_key]),
         )
 
     @staticmethod
@@ -192,6 +267,7 @@ class CitationVerifier:
         needle = normalise(c.value or "")
         for chunk in provided:
             if needle and needle in normalise(chunk.text):
+                at = chunk.text.casefold().find((c.value or "").casefold()[:40])
                 return CheckedCitation(
                     c,
                     "verified",
@@ -200,5 +276,6 @@ class CitationVerifier:
                     url=chunk.url,
                     provided=True,
                     chunk_ids=(chunk.id,),
+                    excerpt=shorten(chunk.text, at if at >= 0 else None),
                 )
         return CheckedCitation(c, "unverified", "not_in_sources", (c.value or "")[:80])

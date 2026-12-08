@@ -360,3 +360,50 @@ th {
   margin-top: 0.75rem;
   background: #fff;
 }
+
+.para {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.cite-ref {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+
+.cite-ref.verified {
+  text-decoration-color: var(--ok);
+}
+
+.cite-ref.unverified {
+  text-decoration-color: var(--error);
+}
+
+.cite-ref[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+
+.cite-panel {
+  margin: 0.4rem 0 0.6rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--ok);
+  font-size: 0.9em;
+}
+
+.source-excerpt {
+  margin: 0.25rem 0 0.5rem;
+  white-space: pre-line;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.source-excerpt mark {
+  background: color-mix(in srgb, var(--ok) 25%, transparent);
+  color: inherit;
+}
