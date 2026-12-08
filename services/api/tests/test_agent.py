@@ -11,12 +11,17 @@ from sqlalchemy.orm import sessionmaker
 
 from casepal_api.auth import StaffRole
 from casepal_api.db import Fact, Message, ReviewItem
+from casepal_api.templates import TemplateRegistry
+from casepal_core.prompts import PromptRegistry
 from casepal_llm.interceptor import RecordingBackend
 from casepal_llm.testing import MockStep, ScriptedBackend, WireToolCall
 
 from .conftest import DictionaryPseudonymiser, H, Invite
 
 LAWYER = StaffRole.HANDLING_LAWYER
+_TEMPLATE = TemplateRegistry().get("kuendigung")
+assert _TEMPLATE is not None
+REQUIRED = list(_TEMPLATE.required_keys)
 
 
 def _call(name: str, **args: str) -> WireToolCall:
@@ -159,8 +164,10 @@ def test_document_request_uses_the_template_reason(
         [
             MockStep(tool_calls=(_call("request_document", checklist_key="kuendigungsschreiben"),)),
             MockStep(text="Bitte laden Sie das Kündigungsschreiben hoch."),
+            MockStep(),  # the silent check: nothing to record
             MockStep(tool_calls=(_call("request_document", checklist_key="kuendigungsschreiben"),)),
             MockStep(text="Noch einmal."),
+            MockStep(),
         ]
     )
     events = _events(client, "Ich habe die Kündigung schriftlich bekommen.")
@@ -241,20 +248,75 @@ def test_a_reply_that_claims_a_note_without_recording_gets_a_silent_round(
     ]
 
 
-def test_no_extra_round_when_facts_were_recorded_or_nothing_was_claimed(
+def test_no_extra_round_when_facts_were_recorded(
     client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend
 ) -> None:
     mock_backend._queue.extend(
         [
             MockStep(tool_calls=(_fact("betriebsrat", "Ja"),)),
             MockStep(text="Danke, das habe ich notiert."),
-            MockStep(text="Guten Tag! Wann haben Sie die Kündigung erhalten?"),
         ]
     )
     _events(client, "Ja, es gibt einen Betriebsrat.")
     assert recording.request_count == 2
-    _events(client, "Hallo")
-    assert recording.request_count == 3
+
+
+def test_an_answer_that_recorded_nothing_gets_a_silent_check(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend,
+    app_engine: Engine, prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    """Eval baseline (ADR-0027): the client answered the works council and the warning, the model
+    asked the next question without calling record_fact and claimed nothing. Whenever a turn
+    records nothing, a silent round checks the client's message for answers."""
+    mock_backend._queue.extend(
+        [
+            MockStep(text="Wie hoch ist Ihr Gehalt?"),
+            MockStep(tool_calls=(_fact("betriebsrat", "Ja, am 13.11.2026 informiert"),)),
+            MockStep(text=""),
+        ]
+    )
+    events = _events(client, "Ja, der Betriebsrat wurde am 13.11.2026 informiert.")
+    assert _visible(events) == "Wie hoch ist Ihr Gehalt?"
+    assert prompts.get("intake_record_check").text.strip() in recording.records[1].text
+    with sessionmaker(app_engine)() as s:
+        assert [f.key for f in s.scalars(select(Fact))] == ["betriebsrat"]
+
+
+def _directive(record: str, prompts: PromptRegistry) -> str:
+    """The code's instruction at the end of the request: what to ask next."""
+    marker = prompts.get("intake_next_points").text.strip()
+    assert marker in record
+    return record.rsplit(marker, 1)[1]
+
+
+def test_the_code_names_the_next_open_points(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend,
+    prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    # The code, not the model, decides what to ask next: the first open required points of the
+    # template (the date of receipt first), at most two.
+    mock_backend._queue.extend(
+        [MockStep(tool_calls=(_fact("zugang_datum", "20.11.2026"),)), MockStep(text="Danke.")]
+    )
+    _events(client, "Der Brief lag am 20.11.2026 im Briefkasten.")
+    first = _directive(recording.records[0].text, prompts)
+    assert first.split()[:2] == ["zugang_datum", "kuendigung_form"]
+    second = _directive(recording.records[1].text, prompts)  # after recording the receipt
+    assert second.split()[:2] == ["kuendigung_form", "unterzeichner"]
+
+
+def test_when_every_required_point_is_answered_the_summary_is_announced(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend,
+    prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    mock_backend._queue.extend(
+        [
+            MockStep(tool_calls=tuple(_fact(k, "Ja") for k in REQUIRED)),
+            MockStep(text="Danke, jetzt kommt die Zusammenfassung."),
+        ]
+    )
+    _events(client, "Alles beantwortet.")
+    assert prompts.get("intake_next_none").text.strip() in recording.records[-1].text
 
 
 def test_tampered_history_is_refused_at_the_boundary(

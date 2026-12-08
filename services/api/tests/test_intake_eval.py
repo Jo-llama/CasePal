@@ -41,6 +41,42 @@ def test_a_follow_up_belongs_to_the_question_before_it() -> None:
     assert result["unrecognised"] == []
 
 
+def test_words_that_serve_another_point_are_no_question_about_their_own() -> None:
+    # Second live run: "erhalten" in the form question, "schriftlich" and "unterschrieben" in
+    # the warnings question, "Betriebsrat" in the special-protection question.
+    assert asked_keys("In welcher Form haben Sie die Kündigung erhalten?") == ["kuendigung_form"]
+    assert asked_keys(
+        "Gab es vor der Kündigung Abmahnungen? Wenn ja: Wann, weshalb und waren diese "
+        "schriftlich? Haben Sie Abmahnungen unterschrieben oder widersprochen?"
+    ) == ["abmahnungen"]
+    assert asked_keys(
+        "Wurden Ihnen Gründe genannt? Falls ja, welche — und wurden diese schriftlich oder "
+        "mündlich mitgeteilt?"
+    ) == ["gruende"]
+    assert asked_keys(
+        "Besteht für Sie ein besonderer Kündigungsschutz, etwa als Mitglied im Betriebsrat?"
+    ) == ["sonderkuendigungsschutz"]
+
+
+def test_a_confirmation_belongs_to_the_statement_it_asks_about() -> None:
+    # Second live run: points a document answers are put to the client to confirm.
+    text = (
+        "Im Kündigungsschreiben steht, dass Ihnen zum 31.12.2026 ordentlich gekündigt wurde. "
+        "Stimmt das, oder gibt es dazu Ergänzungen?"
+    )
+    assert asked_keys(text) == ["kuendigungsart"]
+    result = score([_turn(text, documented={"kuendigungsart"})], REQUIRED, final_client_keys=set())
+    assert result["unrecognised"] == []
+    assert result["asked_without_the_document"] == []
+    # the question has its own point; the document is named in the sentence before it
+    text = (
+        "Laut Kündigungsschreiben wurde der Betriebsrat vorher angehört. Können Sie das "
+        "bestätigen, oder wissen Sie, ob der Betriebsrat informiert wurde?"
+    )
+    result = score([_turn(text, documented={"betriebsrat"})], REQUIRED, final_client_keys=set())
+    assert result["asked_without_the_document"] == []
+
+
 def _turn(text: str, client: set[str] = set(), documented: set[str] = set()) -> Turn:  # noqa: B006
     return Turn(text=text, client_known=frozenset(client), documented=frozenset(documented))
 

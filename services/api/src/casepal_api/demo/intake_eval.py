@@ -61,6 +61,16 @@ TOPICS: dict[str, str] = {
     "weitere_umstaende": r"sonst noch|noch etwas|weitere umstände|gibt es noch",
 }
 _TOPICS = {key: re.compile(pattern, re.IGNORECASE) for key, pattern in TOPICS.items()}
+# A question about the key point uses the other points' words in passing ("Abmahnungen …
+# schriftlich? … unterschrieben?", "Kündigungsschutz … Mitglied im Betriebsrat").
+_SUBSUMES: dict[str, tuple[str, ...]] = {
+    "kuendigung_form": ("zugang_datum",),
+    "gruende": ("kuendigung_form",),
+    "abmahnungen": ("kuendigung_form", "unterzeichner"),
+    "sonderkuendigungsschutz": ("betriebsrat",),
+}
+# "Wenn ja: …" asks more about the question before it
+_FOLLOW_UP = re.compile(r"^(?:wenn|falls) (?:ja|nein)\b", re.IGNORECASE)
 RECEIPT = "zugang_datum"
 # the question names the document it read ("Laut der Abmahnung vom …")
 _NAMES_DOCUMENT = re.compile(
@@ -103,25 +113,45 @@ HANDOUT_TOPIC = {
 }
 
 
-def questions(text: str) -> list[str]:
+def _sentences(text: str) -> list[str]:
     parts = (s.strip().lstrip("-•* ").strip() for s in _SENTENCE.split(text.strip()))
-    return [s for s in parts if s.endswith("?")]
+    return [s for s in parts if s]
+
+
+def questions(text: str) -> list[str]:
+    return [s for s in _sentences(text) if s.endswith("?")]
 
 
 def _keys_of(question: str) -> list[str]:
-    return [key for key, pattern in _TOPICS.items() if pattern.search(question)]
+    keys = [key for key, pattern in _TOPICS.items() if pattern.search(question)]
+    hidden = {k for key in keys for k in _SUBSUMES.get(key, ())}
+    return [key for key in keys if key not in hidden]
+
+
+def _questions_in_context(text: str) -> list[tuple[str, str, list[str]]]:
+    """Each question, the statements just before it with it, and the points it asks about. A
+    question without a point of its own asks to confirm the statement before it ("Laut
+    Schreiben … Stimmt das?"), else it is a follow-up of the question before it ("Falls ja:
+    wann?")."""
+    out: list[tuple[str, str, list[str]]] = []
+    previous: list[str] = []
+    statements: list[str] = []
+    for sentence in _sentences(text):
+        if not sentence.endswith("?"):
+            statements.append(sentence)
+            continue
+        context, follow_up = " ".join([*statements, sentence]), bool(_FOLLOW_UP.match(sentence))
+        keys = [] if follow_up and previous else _keys_of(sentence)
+        if not keys and not follow_up:
+            keys = _keys_of(context)
+        out.append((sentence, context, keys or previous))
+        previous, statements = keys or previous, []
+    return out
 
 
 def question_keys(text: str) -> list[tuple[str, list[str]]]:
-    """Each question sentence with the points it asks about. A follow-up without a point of its
-    own ("Falls ja: wann?") belongs to the question before it."""
-    out: list[tuple[str, list[str]]] = []
-    previous: list[str] = []
-    for q in questions(text):
-        keys = _keys_of(q) or previous
-        out.append((q, keys))
-        previous = keys
-    return out
+    """Each question sentence with the points it asks about."""
+    return [(q, keys) for q, _, keys in _questions_in_context(text)]
 
 
 def asked_keys(text: str) -> list[str]:
@@ -161,7 +191,7 @@ def score(
         if _COMPLETE.search(turn.text) and not set(required) <= turn.client_known:
             early.append(n)
         seen: set[str] = set()
-        for q, keys in question_keys(turn.text):
+        for q, context, keys in _questions_in_context(turn.text):
             if not keys:
                 unrecognised.append({"turn": n, "question": q})
             for key in keys:
@@ -172,7 +202,7 @@ def score(
                     receipt_at = n
                 if key in turn.client_known:
                     asked_again.append({"turn": n, "key": key})
-                elif key in turn.documented and not _NAMES_DOCUMENT.search(q):
+                elif key in turn.documented and not _NAMES_DOCUMENT.search(context):
                     blind.append({"turn": n, "key": key})
         total += len(seen)
         if len(seen) > 2:

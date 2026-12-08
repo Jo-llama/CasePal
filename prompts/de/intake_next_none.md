@@ -1,0 +1,1 @@
+Anweisung der Kanzlei-Software für deine Antwort: Alle Pflichtpunkte sind beantwortet. Halte noch mit `record_fact` fest, was die letzte Nachricht enthält. Frage höchstens nach einem freiwilligen Punkt, der noch offen ist; sonst sage, dass jetzt eine Zusammenfassung zur Prüfung kommt.

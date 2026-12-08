@@ -90,11 +90,16 @@ class ScriptResponder:
     def __call__(self, request: WireRequest) -> MockStep:
         if request.purpose == "analysis_issue":
             return self._assess(request)
-        messages = request.messages
+        # The agent ends each round with the code's directive (a system message); the script
+        # follows its own question order, so it reads the last message before that.
+        messages = [m for m in request.messages if m.get("role") != "system"]
         last = messages[-1] if messages else {}
+        messages = request.messages
         content = str(last.get("content") or "")
         if last.get("role") == "tool":
             return MockStep(text=self._question(messages))
+        if self._text("intake_record_check") in content:
+            return MockStep()  # the script records every answer it understood
         if self._text("document_check_task") in content:
             return MockStep()  # reading a page: nothing to say to the client
         if self._text("document_check_first") in content:

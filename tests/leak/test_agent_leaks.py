@@ -70,7 +70,8 @@ class AsyncAdapter:
 
 def echo_responder(request: Any) -> MockStep:
     """After a tool result: a short reply that uses a token. Otherwise: record what came in."""
-    last = request.messages[-1]
+    # The agent ends each round with the code's directive (system); answer what came before.
+    last = [m for m in request.messages if m["role"] != "system"][-1]
     if last["role"] == "tool":
         return MockStep(text="Danke, notiert. Hat [VORGESETZTER_1] das unterschrieben?")
     content = str(last.get("content") or "")[-500:]
