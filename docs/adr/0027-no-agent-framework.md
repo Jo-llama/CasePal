@@ -38,10 +38,15 @@ and known in advance (the template's points, about fifteen for a Kündigung).
   there if that stops being enough.
 - **Steering by code, phrasing by the model.** The state sent each round marks open points that a
   document already covers ("nur bestätigen lassen") and lists the uploaded documents by type; the
-  answer after reading documents gets what was read, grouped by document. The next step is a
-  question planner: a pure function of the facts and a dependency config in the template
-  (`betriebsrat` → its hearing date, `abfindungsangebot` → its deadline and form) that picks the
-  next point, deadline-relevant points first. The model then only words that question.
+  answer after reading documents gets what was read, grouped by document. A question planner
+  (`IntakeAgent.plan`, a function of the facts) picks the next open required points in template
+  order (the date of receipt first), at most two. Every model round that answers the client ends
+  with that directive (`intake_next_points`; `intake_next_none` once none is open or the rounds
+  are used up). The model words the questions and puts a document's statement to the client to
+  confirm. An answer that recorded nothing gets one silent check round (`intake_record_check`);
+  "I don't know" is recorded as `unbekannt` so it is not asked again. Still open: a dependency
+  config in the template (`betriebsrat` → its hearing date, `abfindungsangebot` → its deadline
+  and form).
 - **An eval harness measures the questioning.** `scripts/demo.sh eval`
   (`casepal_api.demo.intake_eval`) plays synthetic client personas against the running local
   stack: one tells the whole story first, one drops all documents before writing anything, one
@@ -58,13 +63,19 @@ and known in advance (the template's points, about fifteen for a Kündigung).
   answers given, or never asked); with documents first it recorded a quarter of the required
   points from a detailed opening. The code rightly keeps the summary closed, so the client is left
   with "Ihre Angaben sind vollständig" and nothing to do. This is what the planner has to fix.
+- **With the planner (2026-12-08, GPT-4.1):** all three personas reach the summary with every
+  required point answered by the client (story first after 5 answers, documents first 8, short
+  answers 7). No point was asked again or without its document. Nothing claimed "everything is
+  recorded" while points were open, and nothing gave advice. These runs also sharpened the
+  harness. A confirmation ("Laut Schreiben … Stimmt das?") belongs to the statement before it.
+  Words a question uses in passing ("schriftlich" in the warnings question) are not its point.
 
 ## Consequences
 
 - The agent loop stays a few hundred lines of our own code that the architecture tests can see
   through. Features such as multi-day workflows with approvals would need their own design (the
   job queue and tables first) rather than a framework.
-- The planner and the dependency config are still to be built; until then the model chooses the
-  order of questions within the marked state.
+- The dependency config is still to be built; until then follow-ups within a point (the works
+  council's hearing date) are left to the model.
 - Whether the planner asks better than the model alone is decided by the eval report, not by
   opinion.

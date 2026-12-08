@@ -44,6 +44,8 @@ _log = get_logger("agent")
 
 HISTORY_LIMIT = 40
 MAX_TOOL_ROUNDS = 3
+# The code names at most this many open points for each answer to the client (ADR-0027).
+POINTS_PER_ANSWER = 2
 ACCUMULATING_KEYS = frozenset({"sonstiges", "rechtsfrage_mandant"})
 # A reply that says something was noted ("habe ich erfasst") in a turn that recorded no fact gets
 # one silent round to record it (D3 rehearsal: the works council answer was lost that way).
@@ -326,19 +328,51 @@ class IntakeAgent:
         template: CaseTemplate,
         history: list[ChatMessage],
         pending: list[ChatMessage],
+        *,
+        plan: bool = False,
     ) -> ChatRequest:
         """State is rebuilt every round (new facts); history is fixed at the start of the turn and
-        this turn's model rounds travel as ``pending`` (so nothing is sent twice)."""
+        this turn's model rounds travel as ``pending`` (so nothing is sent twice). ``plan``: the
+        answer to the client ends with the code's instruction what to ask next."""
         system = ChatMessage(
             Role.SYSTEM, (self._p("intake_system"), self._p(f"template/{template.id}"))
         )
+        directive = (self._next_points(case_id, template),) if plan else ()
         return ChatRequest(
             case_id=case_id,
             purpose="intake_turn",
-            messages=(system, self._state_message(case_id, template), *history, *pending),
+            messages=(
+                system,
+                self._state_message(case_id, template),
+                *history,
+                *pending,
+                *directive,
+            ),
             tools=tool_specs(template, self._prompts),
             max_output_tokens=800,
         )
+
+    def plan(self, case_id: str, template: CaseTemplate) -> list[str]:
+        """The next points to ask, chosen by code (ADR-0027): the first required points of the
+        template the client has not answered, at most ``POINTS_PER_ANSWER``. A document's
+        statement does not answer a point (ADR-0025); it is put to the client to confirm."""
+        if self._agent_rounds(case_id) >= template.max_rounds:
+            return []
+        have = self._answered(self.current_facts(case_id))
+        return [k for k in template.required_keys if k not in have][:POINTS_PER_ANSWER]
+
+    def _next_points(self, case_id: str, template: CaseTemplate) -> ChatMessage:
+        keys = self.plan(case_id, template)
+        if not keys:
+            return ChatMessage(Role.SYSTEM, (self._p("intake_next_none"),))
+        documented = {f.key for f in self.current_facts(case_id) if f.source_kind == "document"}
+        parts: list[Part] = [self._p("intake_next_points")]
+        for k in keys:
+            parts.append(self._p(f"fact_key/{template.id}/{k}"))
+            if k in documented:
+                parts.append(self._p("state_open_documented"))
+            parts.append(self._p("newline"))
+        return ChatMessage(Role.SYSTEM, tuple(parts))
 
     # ---- tools --------------------------------------------------------------------------
 
@@ -479,13 +513,17 @@ class IntakeAgent:
         source = FactSource("message", message_id)
         stats = _RoundStats()
         async for event in self._rounds(
-            case_id, template, self._history(case_id), mapping, source, stats=stats
+            case_id, template, self._history(case_id), mapping, source, stats=stats, plan=True
         ):
             yield event
-        if stats.facts == 0 and _CLAIMS_NOTED.search(stats.said):
-            # The reply says something was noted, but nothing was: one silent round to record it.
-            _log.info("fact.reminder", case_id=case_id)
-            reminder = ChatMessage(Role.USER, (self._p("intake_record_reminder"),))
+        if stats.facts == 0:
+            # Nothing was recorded from this answer: one silent round to check it (the eval
+            # harness showed answers lost that way). A reply that claims something was noted
+            # gets the sharper reminder.
+            claimed = bool(_CLAIMS_NOTED.search(stats.said))
+            _log.info("fact.reminder" if claimed else "fact.check", case_id=case_id)
+            key = "intake_record_reminder" if claimed else "intake_record_check"
+            reminder = ChatMessage(Role.USER, (self._p(key),))
             async for event in self._rounds(
                 case_id,
                 template,
@@ -507,16 +545,18 @@ class IntakeAgent:
         *,
         visible: bool = True,
         stats: _RoundStats | None = None,
+        plan: bool = False,
     ) -> AsyncIterator[AgentEvent]:
         """Model rounds with tool execution. ``visible=False``: internal reading (document pages,
         the record reminder) — nothing is streamed to the client or stored as a chat message.
-        ``stats`` counts the facts recorded and the text said in these rounds."""
+        ``stats`` counts the facts recorded and the text said in these rounds. ``plan``: each round
+        ends with the code's directive which open points to ask next."""
         stats = stats if stats is not None else _RoundStats()
         pending: list[ChatMessage] = []
         for _ in range(MAX_TOOL_ROUNDS):
             stream = StreamReidentifier(mapping)
             result = None
-            request = self._request(case_id, template, history, pending)
+            request = self._request(case_id, template, history, pending, plan=plan)
             async for event in self._llm.stream(request):
                 if isinstance(event, TextDelta) and visible:
                     shown = stream.feed(event.text.text)
