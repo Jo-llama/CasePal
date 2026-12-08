@@ -11,7 +11,9 @@
 8. Second scan: dictionary + every detector on the result, with the tokens' counter digits
    masked so they cannot join a neighbouring number. A hit reaching into a token is judged by
    the part outside it. Any hit outside pseudonym tokens that is not kept →
-   FailClosed(residual_pii). Detector unavailable → FailClosed(detector_unavailable).
+   FailClosed(residual_pii), unless the case vault changed meanwhile (texts pseudonymised in
+   parallel): then the whole text runs once more. Detector unavailable →
+   FailClosed(detector_unavailable).
 9. Seal the result with a receipt (VerifiedPseudonymisedText). ``redactions`` lists every replaced
    or generalised range in *input* offsets (NFC text), for redacting document images.
 """
@@ -173,7 +175,7 @@ class Pseudonymiser:
             )
         return outcome
 
-    def _run(self, case_id: str, text: str) -> Accepted | FailClosed:
+    def _run(self, case_id: str, text: str, *, retry: bool = True) -> Accepted | FailClosed:
         # 1. normalise and neutralise forged tokens
         text = unicodedata.normalize("NFC", text).translate(_NEUTRALISE)
         # 2. generalise
@@ -230,6 +232,14 @@ class Pseudonymiser:
         # 8. second scan
         residual = self._second_scan(case_id, out)
         if isinstance(residual, FailClosed):
+            # Another text of the same case (documents dropped together) may have registered a
+            # value after this run's dictionary match: run once more against the vault as it is
+            # now. That run has its own second scan, so this never lets anything through.
+            if retry and residual.reason == "residual_pii":
+                known_now = {m.token for m in self._vault.match(case_id, work)}
+                if known_now != {m.token for m in dictionary}:
+                    _log.info("pseudonymise.retried", case_id=case_id, reason=residual.reason)
+                    return self._run(case_id, text, retry=False)
             return residual
 
         # 9. seal
