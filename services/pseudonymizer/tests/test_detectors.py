@@ -171,6 +171,33 @@ def test_a_form_of_address_without_a_name_is_not_a_person(presidio: PresidioDete
 
 
 @pytest.mark.slow
+def test_a_noun_at_the_start_of_a_sentence_is_no_name(
+    presidio: PresidioDetector, vault_store: Any, receipts: Any
+) -> None:
+    """Rehearsal: in the OCR text of the dismissal letter NER took "Firmeneigentum" for a
+    person, "Beendigungszeitpunkt" for a place and "Lagerleitung" for an organisation (now on
+    the keep list). The name between them must still go. Synthetic data."""
+    from casepal_core.pii import Accepted
+    from casepal_pseudo.config import load_generalisation, load_keep_policy
+    from casepal_pseudo.pipeline import Pseudonymiser
+
+    text = (
+        "Ihren restlichen Urlaub bitten wir bis zum Beendigungszeitpunkt zu\n"
+        "nehmen. Firmeneigentum (Transponder, Sicherheitsschuhe, Scanner MDE-07) geben Sie\n"
+        "bitte spätestens am letzten Arbeitstag bei Herrn Weber (Lagerleitung) ab.\n"
+    )
+    pseudo = Pseudonymiser(
+        [presidio], vault_store, receipts, load_keep_policy(), load_generalisation()
+    )
+    out = pseudo.pseudonymise("case-property", text)
+    assert isinstance(out, Accepted), out
+    assert "Firmeneigentum (Transponder" in out.text
+    assert "bis zum Beendigungszeitpunkt" in out.text
+    assert "(Lagerleitung)" in out.text
+    assert "Weber" not in out.text
+
+
+@pytest.mark.slow
 def test_the_signature_of_a_letter_is_pseudonymised(
     presidio: PresidioDetector, vault_store: Any, receipts: Any
 ) -> None:

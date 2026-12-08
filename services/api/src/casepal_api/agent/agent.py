@@ -112,6 +112,8 @@ class FactSource:
     message_id: str | None = None
     document_id: str | None = None
     page: int | None = None
+    # message: the points the previous answer asked about (only these can be "unbekannt")
+    asked: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +231,17 @@ class IntakeAgent:
             )
         return first is not None
 
+    def _last_asked(self, case_id: str) -> frozenset[str]:
+        """The points the latest answer to the client was planned to ask about."""
+        with self._sessions() as s:
+            asked = s.scalar(
+                select(Message.asked)
+                .where(Message.case_id == case_id, Message.sender == "agent")
+                .order_by(Message.seq.desc())
+                .limit(1)
+            )
+        return frozenset((asked or "").split())
+
     def _agent_rounds(self, case_id: str) -> int:
         with self._sessions() as s:
             return int(
@@ -342,15 +355,15 @@ class IntakeAgent:
         history: list[ChatMessage],
         pending: list[ChatMessage],
         *,
-        plan: bool = False,
+        planned: Sequence[str] | None = None,
     ) -> ChatRequest:
         """State is rebuilt every round (new facts); history is fixed at the start of the turn and
-        this turn's model rounds travel as ``pending`` (so nothing is sent twice). ``plan``: the
-        answer to the client ends with the code's instruction what to ask next."""
+        this turn's model rounds travel as ``pending`` (so nothing is sent twice). ``planned``:
+        the answer to the client ends with the code's instruction to ask about these points."""
         system = ChatMessage(
             Role.SYSTEM, (self._p("intake_system"), self._p(f"template/{template.id}"))
         )
-        directive = (self._next_points(case_id, template),) if plan else ()
+        directive = (self._next_points(case_id, template, planned),) if planned is not None else ()
         return ChatRequest(
             case_id=case_id,
             purpose="intake_turn",
@@ -373,8 +386,9 @@ class IntakeAgent:
             return []
         return self.open_points(self.current_facts(case_id), template)[:POINTS_PER_ANSWER]
 
-    def _next_points(self, case_id: str, template: CaseTemplate) -> ChatMessage:
-        keys = self.plan(case_id, template)
+    def _next_points(
+        self, case_id: str, template: CaseTemplate, keys: Sequence[str]
+    ) -> ChatMessage:
         if not keys:
             return ChatMessage(Role.SYSTEM, (self._p("intake_next_none"),))
         documented = {f.key for f in self.current_facts(case_id) if f.source_kind == "document"}
@@ -415,6 +429,10 @@ class IntakeAgent:
             return False
         if source.kind == "document" and certainty == "unbekannt":
             return False  # a document says something or nothing; only the person can not know
+        if source.kind == "message" and certainty == "unbekannt" and key not in source.asked:
+            # Only a point the client was asked can be one they do not know; a point their
+            # message did not mention stays open (it would otherwise count as answered).
+            return False
 
         if not value.text.strip() or len(value.text) > MAX_VALUE_CHARS:
             return False
@@ -522,7 +540,7 @@ class IntakeAgent:
             return
 
         mapping = await self.client_mapping(case_id, invitation_id)
-        source = FactSource("message", message_id)
+        source = FactSource("message", message_id, asked=self._last_asked(case_id))
         stats = _RoundStats()
         async for event in self._rounds(
             case_id, template, self._history(case_id), mapping, source, stats=stats, plan=True
@@ -568,7 +586,8 @@ class IntakeAgent:
         for _ in range(MAX_TOOL_ROUNDS):
             stream = StreamReidentifier(mapping)
             result = None
-            request = self._request(case_id, template, history, pending, plan=plan)
+            planned = self.plan(case_id, template) if plan else None
+            request = self._request(case_id, template, history, pending, planned=planned)
             async for event in self._llm.stream(request):
                 if isinstance(event, TextDelta) and visible:
                     shown = stream.feed(event.text.text)
@@ -593,6 +612,7 @@ class IntakeAgent:
                             provenance=Provenance.MODEL_OUTPUT.value,
                             text=result.content.text,
                             receipt=result.content.receipt,
+                            asked=" ".join(planned) if planned else None,
                         )
                     )
             if not result.tool_calls:

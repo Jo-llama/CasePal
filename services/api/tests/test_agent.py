@@ -282,6 +282,37 @@ def test_an_answer_that_recorded_nothing_gets_a_silent_check(
         assert [f.key for f in s.scalars(select(Fact))] == ["betriebsrat"]
 
 
+def test_unknown_is_taken_only_for_points_the_client_was_asked(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, app_engine: Engine
+) -> None:
+    """Eval run after #25: from a story that said nothing about them, the model recorded the
+    works council, head count, salary and more as "unbekannt", so they counted as answered and
+    the summary opened after one message. "Unbekannt" from a message is taken only for the
+    points the code had the previous answer ask about."""
+    mock_backend._queue.extend(
+        [
+            MockStep(
+                tool_calls=(
+                    _fact("zugang_datum", "20.11.2026"),
+                    _fact("betriebsrat", "unbekannt", "unbekannt"),  # never asked
+                )
+            ),
+            MockStep(text="In welcher Form kam die Kündigung? Wer hat unterschrieben?"),
+            MockStep(tool_calls=(_fact("unterzeichner", "weiß ich nicht", "unbekannt"),)),
+            MockStep(text="Danke."),
+        ]
+    )
+    _events(client, "Der Brief lag am 20.11.2026 im Briefkasten.")
+    with sessionmaker(app_engine)() as s:
+        assert [f.key for f in s.scalars(select(Fact))] == ["zugang_datum"]
+        asked = s.scalars(select(Message.asked).where(Message.sender == "agent")).one()
+    assert asked == "kuendigung_form unterzeichner"  # the plan the answer was given
+    _events(client, "Das Original auf Papier; wer unterschrieben hat, weiß ich nicht.")
+    with sessionmaker(app_engine)() as s:
+        keys = [f.key for f in s.scalars(select(Fact))]
+    assert keys == ["zugang_datum", "unterzeichner"]
+
+
 def _directive(record: str, prompts: PromptRegistry) -> str:
     """The code's instruction at the end of the request: what to ask next."""
     marker = prompts.get("intake_next_points").text.strip()
