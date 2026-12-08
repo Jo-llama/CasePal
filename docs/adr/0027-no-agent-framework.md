@@ -44,7 +44,10 @@ and known in advance (the template's points, about fifteen for a Kündigung).
   with that directive (`intake_next_points`; `intake_next_none` once none is open or the rounds
   are used up). The model words the questions and puts a document's statement to the client to
   confirm. An answer that recorded nothing gets one silent check round (`intake_record_check`);
-  "I don't know" is recorded as `unbekannt` so it is not asked again.
+  "I don't know" is recorded as `unbekannt` so it is not asked again, but only for the points
+  the previous answer was planned to ask (`message.asked`). A later run showed the model closing
+  every point a story did not mention as `unbekannt`, which opened the summary after one message;
+  the tool now refuses that.
 - **Follow-ups are config.** A point of the template can carry `ask_if` (the trigger schema of
   the points of law: `fact`, `pattern`, `unless`). It is required, and planned after the point it
   follows, only once the answers meet it: `betriebsrat_anhoerung` once there is a works council,

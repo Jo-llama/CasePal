@@ -159,6 +159,8 @@ class Message(Base):
     provenance: Mapped[str | None] = mapped_column(String(16), nullable=True)
     text: Mapped[str | None] = mapped_column(String, nullable=True)  # None while blocked
     receipt: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # agent: the fact keys the code's plan had this answer ask about (space-separated)
+    asked: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
