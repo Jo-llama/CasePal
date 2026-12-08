@@ -49,6 +49,9 @@ def test_words_that_serve_another_point_are_no_question_about_their_own() -> Non
         "Gab es vor der Kündigung Abmahnungen? Wenn ja: Wann, weshalb und waren diese "
         "schriftlich? Haben Sie Abmahnungen unterschrieben oder widersprochen?"
     ) == ["abmahnungen"]
+    assert asked_keys("Haben Sie diese Abmahnung erhalten, und warum wurde sie erteilt?") == [
+        "abmahnungen"
+    ]
     assert asked_keys(
         "Wurden Ihnen Gründe genannt? Falls ja, welche — und wurden diese schriftlich oder "
         "mündlich mitgeteilt?"
@@ -56,6 +59,17 @@ def test_words_that_serve_another_point_are_no_question_about_their_own() -> Non
     assert asked_keys(
         "Besteht für Sie ein besonderer Kündigungsschutz, etwa als Mitglied im Betriebsrat?"
     ) == ["sonderkuendigungsschutz"]
+
+
+def test_follow_up_points_are_recognised() -> None:
+    assert asked_keys(
+        "Wissen Sie, ob und wann der Betriebsrat vor der Kündigung angehört wurde?"
+    ) == ["betriebsrat_anhoerung"]
+    assert asked_keys("Bis wann sollen Sie das Angebot annehmen?") == ["abfindung_frist"]
+    # the end of the employment is no deadline of an offer
+    assert asked_keys("Bis wann soll das Arbeitsverhältnis enden, ordentlich?") == [
+        "kuendigungsart"
+    ]
 
 
 def test_a_confirmation_belongs_to_the_statement_it_asks_about() -> None:

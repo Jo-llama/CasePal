@@ -309,14 +309,31 @@ def test_when_every_required_point_is_answered_the_summary_is_announced(
     client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend,
     prompts: PromptRegistry,
 ) -> None:  # fmt: skip
+    answers = {k: "Nein" if k == "betriebsrat" else "Ja" for k in REQUIRED}
     mock_backend._queue.extend(
         [
-            MockStep(tool_calls=tuple(_fact(k, "Ja") for k in REQUIRED)),
+            MockStep(tool_calls=tuple(_fact(k, v) for k, v in answers.items())),
             MockStep(text="Danke, jetzt kommt die Zusammenfassung."),
         ]
     )
     _events(client, "Alles beantwortet.")
     assert prompts.get("intake_next_none").text.strip() in recording.records[-1].text
+
+
+def test_a_works_council_brings_the_question_about_its_hearing(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend, recording: RecordingBackend,
+    prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    # The follow-up is config (ask_if) and asked by the code's plan, not left to the model.
+    mock_backend._queue.extend(
+        [
+            MockStep(tool_calls=tuple(_fact(k, "Ja") for k in REQUIRED)),
+            MockStep(text="Wissen Sie, ob der Betriebsrat angehört wurde?"),
+        ]
+    )
+    events = _events(client, "Alles beantwortet, es gibt einen Betriebsrat.")
+    assert _directive(recording.records[-1].text, prompts).split()[:1] == ["betriebsrat_anhoerung"]
+    assert events[-1] == {"type": "done", "summary_ready": False}
 
 
 def test_tampered_history_is_refused_at_the_boundary(

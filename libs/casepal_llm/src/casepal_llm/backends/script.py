@@ -34,6 +34,7 @@ class Question:
     key: str
     ask: str
     document: str | None = None
+    also: tuple[str, ...] = ()  # follow-up points the answer covers, recorded with it
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,8 @@ class DemoScript:
 def load_script(path: Path) -> DemoScript:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     questions = tuple(
-        Question(q["key"], q["ask"].strip(), q.get("document")) for q in data["questions"]
+        Question(q["key"], q["ask"].strip(), q.get("document"), tuple(q.get("also", ())))
+        for q in data["questions"]
     )
     if len({q.key for q in questions}) != len(questions):
         raise ValueError("a question key appears twice")
@@ -117,12 +119,13 @@ class ScriptResponder:
         if asked is not None and asked in open_keys:
             answer = self._client_text(content)
             certainty = "unbekannt" if _DONT_KNOW.search(answer) else "sicher"
-            calls.append(
-                self._call(
-                    "record_fact",
-                    {"key": asked, "value": answer[:MAX_VALUE_CHARS], "certainty": certainty},
+            for key in (asked, *self._by_key[asked].also):
+                calls.append(
+                    self._call(
+                        "record_fact",
+                        {"key": key, "value": answer[:MAX_VALUE_CHARS], "certainty": certainty},
+                    )
                 )
-            )
             upcoming = next((k for k in open_keys if k != asked), None)
             document = self._by_key[upcoming].document if upcoming else None
             if document:

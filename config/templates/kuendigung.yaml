@@ -2,7 +2,7 @@
 # short: label in the lawyer's report. The agent may only record facts under these keys (plus "sonstiges" and
 # "rechtsfrage_mandant"). Values are free text; dates as TT.MM.JJJJ.
 id: kuendigung
-version: 2
+version: 3
 area_of_law: arbeitsrecht
 title:
   de: "Arbeitsrecht – Kündigung"
@@ -48,7 +48,16 @@ facts:
     short: "Betriebsrat"
     required: true
     label: "Gibt es einen Betriebsrat?"
-    hint: "Falls ja: Wissen Sie, ob er vor der Kündigung beteiligt wurde?"
+    hint: "Nur, ob es einen gibt; ob er beteiligt wurde, ist ein eigener Punkt."
+  - key: betriebsrat_anhoerung
+    short: "Anhörung des Betriebsrats"
+    required: true
+    label: "Wissen Sie, ob und wann der Betriebsrat vor der Kündigung angehört wurde?"
+    hint: "Wann informiert, hat er Stellung genommen? Nur festhalten, was die Person weiß."
+    ask_if:
+      fact: betriebsrat
+      pattern: '\bja\b|betriebsrat|vorhanden|gibt es|haben einen|existiert'
+      unless: '^\s*(nein|kein|weiß|weiss|unbekannt)|\bkein(en)?\s+betriebsrat'
   - key: gruende
     short: "Genannte Kündigungsgründe"
     required: true
@@ -78,7 +87,16 @@ facts:
     short: "Abfindungs-/Aufhebungsangebot"
     required: false
     label: "Wurde Ihnen eine Abfindung oder ein Aufhebungsvertrag angeboten?"
-    hint: "Was genau, bis wann? Haben Sie schon etwas unterschrieben?"
+    hint: "Was genau? Haben Sie schon etwas unterschrieben?"
+  - key: abfindung_frist
+    short: "Frist des Angebots"
+    required: true
+    label: "Bis wann sollen Sie das Angebot annehmen, und haben Sie schon etwas unterschrieben?"
+    hint: "Datum und Uhrzeit, wenn genannt. Die Frist kann vor der Klagefrist ablaufen."
+    ask_if:
+      fact: abfindungsangebot
+      pattern: '\bja\b|abfindung|aufhebung|angebot|angeboten'
+      unless: '^\s*(nein|kein|weiß|weiss|unbekannt)|\bkein(e|en)?\s+(angebot|abfindung)|nicht angeboten'
   - key: arbeitssuchend_gemeldet
     short: "Arbeitsuchendmeldung"
     required: false

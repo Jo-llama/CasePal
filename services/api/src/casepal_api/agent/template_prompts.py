@@ -35,7 +35,9 @@ def _template_text(t: CaseTemplate) -> str:
     ]
     for f in t.facts:
         star = "*" if f.required else " "
-        lines.append(f"- {star} `{f.key}` – {f.label} – {f.hint}")
+        # a follow-up: asked only once the person's answer to the earlier point calls for it
+        when = f" (Nachfrage zu `{f.ask_if.fact}`, nur wenn zutreffend)" if f.ask_if else ""
+        lines.append(f"- {star} `{f.key}`{when} – {f.label} – {f.hint}")
     for key in EXTRA_FACT_KEYS:
         lines.append(f"-   `{key}` – {_EXTRA_LABELS[key]}")
     lines += ["", "Unterlagen (Schlüssel – Bezeichnung – Zweck):"]

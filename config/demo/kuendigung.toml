@@ -2,9 +2,10 @@
 # Local only (the mock provider is refused when deployed). Synthetic content only.
 #
 # The questions follow the template's fact keys (config/templates/kuendigung.yaml) in the order of
-# the presenter's sheet. Each assessment belongs to a point of law by its title
-# (config/legal/issues/kuendigung.yaml) and cites only that point's own norms, so the citation
-# check can verify every citation (services/api/tests/test_demo.py).
+# the presenter's sheet; a question's `also` names follow-up points its answer covers. Each
+# assessment belongs to a point of law by its title (config/legal/issues/kuendigung.yaml) and
+# cites only that point's own norms, so the citation check can verify every citation
+# (services/api/tests/test_demo.py).
 
 note = "(Demo-Modus: vorbereitete Bewertung, ohne Sprachmodell erstellt.)"
 
@@ -47,6 +48,7 @@ ask = "Wie viele Beschäftigte hat der Betrieb ungefähr, Teilzeitkräfte und Au
 [[questions]]
 key = "betriebsrat"
 ask = "Gibt es einen Betriebsrat, und wissen Sie, ob und wann er zu Ihrer Kündigung angehört wurde?"
+also = ["betriebsrat_anhoerung"]  # the answer covers the follow-up too
 
 [[questions]]
 key = "gruende"
@@ -72,7 +74,8 @@ document = "gehaltsabrechnungen"
 
 [[questions]]
 key = "abfindungsangebot"
-ask = "Hat Ihr Arbeitgeber Ihnen eine Abfindung oder einen Aufhebungsvertrag angeboten, und haben Sie schon etwas unterschrieben?"
+ask = "Hat Ihr Arbeitgeber Ihnen eine Abfindung oder einen Aufhebungsvertrag angeboten, bis wann sollen Sie es annehmen, und haben Sie schon etwas unterschrieben?"
+also = ["abfindung_frist"]
 document = "schriftverkehr"
 
 [[questions]]
