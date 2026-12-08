@@ -52,6 +52,13 @@ export async function api<T>(
   return (await response.json()) as T;
 }
 
+/** Fetch with the bearer into an object URL for viewing in the page; the caller revokes it. */
+export async function objectUrl(path: string): Promise<string> {
+  const response = await fetch(apiPath(path), { cache: "no-store", headers: await headers(false) });
+  if (!response.ok) throw await errorFrom(response);
+  return URL.createObjectURL(await response.blob());
+}
+
 /** Download with the bearer: fetch → blob → temporary object URL (revoked right away). */
 export async function download(
   path: string,
