@@ -4,6 +4,8 @@
 #   triggers                → examined if a pattern matches a recorded fact (case-insensitive);
 #                             "fact: '*'" means any fact; "unless" vetoes a match
 #   tenure_below_months     → examined if beschaeftigt_seit is less than N months before Zugang
+#   facts                   → points the assessment rests on (with trigger and tenure facts): if
+#                             one is open, unknown or only presumed, code caps the Konfidenz
 # norms are looked up directly in the index (exact §, every Absatz, with Stand);
 # query is public search text for further norms and decisions (never case text).
 
@@ -21,6 +23,7 @@ issues:
       gemacht werden, und was gilt bei Versäumung der Frist?
     norms: ["§ 4 KSchG", "§ 5 KSchG", "§ 7 KSchG"]
     query: Klagefrist drei Wochen Zugang schriftliche Kündigung Feststellungsklage nachträgliche Zulassung
+    facts: [zugang_datum]
     always: true
 
   - key: zugang
@@ -28,6 +31,7 @@ issues:
     question: Wann ist die Kündigung zugegangen, und ist der Zugang nachweisbar?
     norms: ["§ 130 BGB"]
     query: Zugang Willenserklärung unter Abwesenden Briefkasten Einwurf Kündigung
+    facts: [zugang_datum]
     always: true
 
   - key: schriftform
@@ -35,6 +39,7 @@ issues:
     question: Genügt die Kündigung der gesetzlichen Schriftform?
     norms: ["§ 623 BGB", "§ 126 BGB", "§ 125 BGB"]
     query: Schriftform Kündigung eigenhändige Unterschrift elektronische Form ausgeschlossen Nichtigkeit
+    facts: [kuendigung_form]
     always: true
 
   - key: vollmacht
@@ -52,6 +57,7 @@ issues:
     question: Ist das KSchG anwendbar (Wartezeit von sechs Monaten, Betriebsgröße)?
     norms: ["§ 1 KSchG", "§ 23 KSchG"]
     query: Kleinbetrieb Schwellenwert zehn Arbeitnehmer Wartezeit sechs Monate Geltungsbereich Kündigungsschutzgesetz
+    facts: [beschaeftigt_seit, betriebsgroesse]
     always: true
 
   - key: wartezeit
@@ -63,7 +69,8 @@ issues:
     query: Wartezeit sechs Monate Probezeit Kündigungsfrist zwei Wochen treuwidrige Kündigung
     tenure_below_months: 6
     triggers:
-      - { fact: vertragsart, pattern: "probezeit" }
+      # only a Probezeit that still runs; "längst vorbei", "keine Probezeit" … veto it
+      - { fact: vertragsart, pattern: "probezeit", unless: "vorbei|abgelaufen|beendet|bestanden|\\bende\\s+der\\s+probezeit|\\b(keine|ohne)\\s+probezeit|nicht\\s+mehr\\s+in\\s+der\\s+probezeit" }
 
   - key: soziale_rechtfertigung
     title: Soziale Rechtfertigung (§ 1 Abs. 2 KSchG)
@@ -72,6 +79,7 @@ issues:
       Erfordernisse bedingt?
     norms: ["§ 1 KSchG"]
     query: sozial ungerechtfertigt personenbedingt verhaltensbedingt betriebsbedingt Kündigung Prognose
+    facts: [gruende]
     always: true
 
   - key: verhaltensbedingt
@@ -79,6 +87,7 @@ issues:
     question: Liegt ein Pflichtverstoß vor, und war eine vorherige Abmahnung erforderlich und erteilt?
     norms: ["§ 1 KSchG", "§ 314 BGB"]
     query: verhaltensbedingte Kündigung Abmahnung erforderlich Pflichtverletzung Verhältnismäßigkeit Interessenabwägung
+    facts: [gruende, abmahnungen]
     triggers:
       - { fact: gruende, pattern: "abmahn|verhalten|verspät|unpünkt|arbeitsverweiger|diebstahl|beleidig|pflicht|fehlverhalten|arbeitszeitbetrug" }
       - { fact: abmahnungen, pattern: "\\bja\\b|abmahnung|\\d{1,2}\\.\\d{1,2}\\.\\d{2,4}", unless: "^\\s*(nein|keine)" }
@@ -90,6 +99,7 @@ issues:
       ein Abfindungsanspruch nach § 1a KSchG in Betracht?
     norms: ["§ 1 KSchG", "§ 1a KSchG"]
     query: betriebsbedingte Kündigung Wegfall Arbeitsplatz unternehmerische Entscheidung Sozialauswahl Weiterbeschäftigung
+    facts: [gruende]
     triggers:
       - { fact: gruende, pattern: "betriebsbedingt|betriebliche (gründe|erfordernisse)|umstrukturier|restrukturier|neuorganis|reorganis|zusammengeleg|zusammenleg|wegfall|wegfäll|fällt\\b.{0,40}\\bweg\\b|entfällt|entfallen|auftragsrückgang|auftragsmangel|schließung|stilllegung|stellenabbau|outsourc|verlagerung" }
 
@@ -108,6 +118,7 @@ issues:
     question: Wurde der Betriebsrat vor der Kündigung ordnungsgemäß angehört?
     norms: ["§ 102 BetrVG"]
     query: Anhörung Betriebsrat vor jeder Kündigung Unwirksamkeit ohne Anhörung Widerspruch Weiterbeschäftigung
+    facts: [betriebsrat_anhoerung]
     triggers:
       # any statement about the works council (also the employer's, "laut Unterlage"), unless
       # there is none or the client does not know
@@ -160,6 +171,7 @@ issues:
     question: Ist die gesetzliche oder vertragliche Kündigungsfrist eingehalten?
     norms: ["§ 622 BGB"]
     query: Kündigungsfrist Betriebszugehörigkeit verlängerte Frist Ende Kalendermonat Auslegung zum nächstzulässigen Termin
+    facts: [beschaeftigt_seit, zugang_datum, kuendigungsart]
     always: true
 
   - key: ausserordentlich
@@ -169,6 +181,7 @@ issues:
       eingehalten?
     norms: ["§ 626 BGB"]
     query: außerordentliche Kündigung wichtiger Grund Interessenabwägung Kündigungserklärungsfrist zwei Wochen Kenntnis
+    facts: [gruende]
     triggers:
       - { fact: kuendigungsart, pattern: "fristlos|außerordentlich|ausserordentlich|sofort" }
 
@@ -203,6 +216,7 @@ issues:
       was ist bei einem angebotenen Aufhebungsvertrag zu beachten?
     norms: ["§ 1a KSchG", "§ 9 KSchG", "§ 10 KSchG"]
     query: Abfindung Angebot Hinweis Kündigungserklärung halbes Monatsverdienst Auflösungsantrag Aufhebungsvertrag
+    facts: [abfindung_frist]
     triggers:
       - { fact: abfindungsangebot, pattern: ".", unless: "^\\s*(nein|kein|keine|nicht)" }
       - { fact: kuendigungsart, pattern: "abfindung|1a" }

@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from casepal_api.agent.template_prompts import CERTAINTIES
 from casepal_api.analysis import tatbestand
+from casepal_api.analysis.confidence import cap_confidence, open_facts
 from casepal_api.analysis.deadlines import compute as compute_deadlines
 from casepal_api.analysis.prompts import issue_prompt_name
 from casepal_api.db import (
@@ -476,6 +477,21 @@ class AnalysisEngine:
             body = "\n".join(texts[f] for f in FIELDS if f != "konfidenz")
             checked = await self._verifier.check(body, provided, on=stichtag)
         unverified = sum(1 for c in checked if c.status != "verified")
+        certainties: dict[str, list[str]] = {}
+        for fact in facts:
+            certainties.setdefault(fact.key, []).append(fact.certainty)
+        labels = {
+            key: spec.report_label
+            for key in issue.needed_facts
+            if (spec := template.fact(key)) is not None
+        }
+        model_confidence = texts["konfidenz"]
+        texts["konfidenz"], confidence_reasons = cap_confidence(
+            model_confidence,
+            unverified=unverified,
+            removed=len(apart),
+            open_facts=open_facts(issue.needed_facts, certainties, labels),
+        )
         _log.info(
             "analysis.issue",
             case_id=case_id,
@@ -494,6 +510,8 @@ class AnalysisEngine:
             "status": status,
             **{f: texts[f] for f in FIELDS},
             "citations": [await self._citation(case_id, c) for c in checked],
+            "konfidenz_modell": model_confidence,
+            "konfidenz_gruende": confidence_reasons,
             "unverified": unverified,
             "entscheidungen_ungeprueft": apart,
             "sources": [

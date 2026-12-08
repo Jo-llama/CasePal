@@ -430,7 +430,7 @@ def test_fabricated_citations_are_flagged(
         "voraussetzungen": "Vgl. § 999 BGB und BAG 9 AZR 111/11 sowie BAG 2 AZR 977/99.",
         "subsumtion": "„innerhalb von drei Wochen nach Zugang der schriftlichen Kündigung Klage“",
         "ergebnis": "Fristgerecht, wenn bis zum Fristende Klage erhoben wird.",
-        "konfidenz": "mittel",
+        "konfidenz": "hoch",
         "offene_fragen": "Zugangsnachweis.",
     }
 
@@ -452,6 +452,11 @@ def test_fabricated_citations_are_flagged(
     quote = next(c for c in klagefrist["citations"] if c["kind"] == "quote")
     assert quote["status"] == "verified"
     assert klagefrist["unverified"] == 1
+    # the model said "hoch"; code caps it because of what the check found, and says why
+    assert klagefrist["konfidenz_modell"] == "hoch"
+    assert klagefrist["konfidenz"] == "mittel"
+    assert "1 Zitat nicht verifiziert" in klagefrist["konfidenz_gruende"]
+    assert "1 Entscheidung ohne Beleg entfernt" in klagefrist["konfidenz_gruende"]
     assert any(g["kind"] == "unverified_citations" for g in report["luecken"])
 
     # a decision not in the index came from the model's memory: out of the text, listed apart
@@ -482,6 +487,7 @@ def test_fabricated_citations_are_flagged(
     )
     text = _pdf_text(pdf.content)
     assert "Vom Modell zusätzlich genannt" in text
+    assert "Modell: hoch" in text
     assert "9 AZR 111/11" in text
 
 

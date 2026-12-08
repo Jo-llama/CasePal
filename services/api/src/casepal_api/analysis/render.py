@@ -23,6 +23,18 @@ REASON_TEXT = {
     "paragraph_missing": "Absatz nicht vorhanden",
     "not_in_sources": "nicht wortgleich in den Quellen",
 }
+
+
+def confidence_text(assessment: Mapping[str, Any]) -> str:
+    """ "mittel (Modell: hoch – 1 Zitat nicht verifiziert)" when code lowered the rating."""
+    shown = assessment["konfidenz"]
+    model = assessment.get("konfidenz_modell") or shown
+    if model == shown:
+        return str(shown)
+    reasons = "; ".join(assessment.get("konfidenz_gruende") or ())
+    return f"{shown} (Modell: {model} – {reasons})"
+
+
 FONT_DIRS = (Path("/usr/share/fonts/truetype/dejavu"), Path("/usr/share/fonts/dejavu"))
 
 
@@ -103,7 +115,7 @@ def blocks(report: Mapping[str, Any], view: str) -> Iterator[tuple[str, str]]:
 
     yield "h1", "3. Rechtliche Würdigung"
     for i, a in enumerate(report["wuerdigung"], start=1):
-        yield "h2", f"3.{i} {a['title']} (Konfidenz: {a['konfidenz']})"
+        yield "h2", f"3.{i} {a['title']} (Konfidenz: {confidence_text(a)})"
         if a["status"] != "ok":
             yield "small", "Keine strukturierte Antwort des Modells."
         for label, key in (

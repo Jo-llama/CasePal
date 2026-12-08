@@ -55,6 +55,16 @@ def test_always_issues(catalogue: IssueCatalogue) -> None:
         ({"kuendigungsart": ["fristlos"]}, {"ausserordentlich"}, set()),
         ({"vertragsart": ["unbefristet, Vollzeit"]}, set(), {"befristung"}),
         ({"vertragsart": ["befristet bis 30.06.2027"]}, {"befristung"}, set()),
+        ({"vertragsart": ["unbefristet, noch in der Probezeit"]}, {"wartezeit"}, set()),
+        ({"vertragsart": ["Probezeit bis 31.12.2026"]}, {"wartezeit"}, set()),
+        # demo report: a Probezeit that is over is no reason to examine the waiting period
+        ({"vertragsart": ["unbefristet, Probezeit längst vorbei"]}, set(), {"wartezeit"}),
+        ({"vertragsart": ["Vollzeit, Probezeit abgelaufen"]}, set(), {"wartezeit"}),
+        ({"vertragsart": ["Probezeit 2015 bestanden"]}, set(), {"wartezeit"}),
+        ({"vertragsart": ["unbefristet, keine Probezeit vereinbart"]}, set(), {"wartezeit"}),
+        ({"vertragsart": ["unbefristet ohne Probezeit"]}, set(), {"wartezeit"}),
+        ({"vertragsart": ["nicht mehr in der Probezeit"]}, set(), {"wartezeit"}),
+        ({"vertragsart": ["seit Ende der Probezeit unbefristet"]}, set(), {"wartezeit"}),
         ({"sonderkuendigungsschutz": ["Ich bin schwanger (12. Woche)."]}, {"mutterschutz"}, set()),
         ({"weitere_umstaende": ["Ich bin in Elternzeit."]}, {"elternzeit"}, set()),
         ({"unterzeichner": ["Personalleiterin [PERSON_2], ohne Vollmacht"]}, {"vollmacht"}, set()),
@@ -144,3 +154,13 @@ async def test_case_sources_exclude_chunks_naming_case_entities(
     assert first.text.text.startswith(first.label + "\n")
     assert [s.number for s in out.sources] == list(range(1, len(out.sources) + 1))
     assert all(receipts.verify(s.text) for s in out.sources)
+
+
+def test_an_issue_names_the_facts_it_needs(catalogue: IssueCatalogue) -> None:
+    issues = {i.key: i for i in catalogue.issues}
+    assert issues["klagefrist"].needed_facts == ("zugang_datum",)
+    # trigger facts count, "*" does not; a tenure rule needs the start and the receipt date
+    assert set(issues["betriebsrat"].needed_facts) == {"betriebsrat", "betriebsrat_anhoerung"}
+    assert issues["mutterschutz"].needed_facts == ()
+    assert {"beschaeftigt_seit", "zugang_datum"} <= set(issues["wartezeit"].needed_facts)
+    assert all(i.needed_facts for i in catalogue.issues if i.always)
