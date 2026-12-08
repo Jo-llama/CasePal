@@ -102,6 +102,41 @@ def test_second_scan_residual_fails_closed(make_pseudonymiser: PseudonymiserFact
     assert not hasattr(finding, "text")
 
 
+def test_a_value_another_upload_registers_meanwhile_is_caught_by_a_second_run(
+    make_pseudonymiser: PseudonymiserFactory,
+    vault_store: VaultStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Five documents dropped at once are pseudonymised in parallel. Another document registers
+    # "Wiesengrund" after this run matched the dictionary: the second scan finds the known value
+    # in clear. The text is run once more against the vault as it is now, not given up.
+    match = vault_store.match
+    calls = {"n": 0}
+
+    def racing(case_id: str, text: str) -> object:
+        calls["n"] += 1
+        if calls["n"] == 3:  # between this run's dictionary match and its second scan
+            vault_store.register(case_id, EntityType.LOCATION, "Wiesengrund", None)
+        return match(case_id, text)
+
+    monkeypatch.setattr(vault_store, "match", racing)
+    p = make_pseudonymiser([RegexDetector(r"Quintenbrink")])
+    out = p.pseudonymise(CASE, "Quintenbrink wohnt in Wiesengrund.")
+    assert isinstance(out, Accepted)
+    assert out.text == "[PERSON_1] wohnt in [ORT_1]."
+
+
+def test_a_residual_without_a_change_in_the_vault_is_not_retried(
+    make_pseudonymiser: PseudonymiserFactory,
+) -> None:
+    late = RegexDetector(r"Wiesengrund", name="late", from_call=2)
+    out = make_pseudonymiser([RegexDetector(r"Quintenbrink"), late]).pseudonymise(
+        CASE, "Quintenbrink und Wiesengrund."
+    )
+    assert isinstance(out, FailClosed)
+    assert late.calls == 2  # one pass and one second scan, no rerun
+
+
 # A phone recogniser that, like Presidio's, reads any long run of digits, dots and brackets.
 _PHONE_LIKE = r"[\d\]][\d\] .]{8,}\d"
 

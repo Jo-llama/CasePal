@@ -123,13 +123,15 @@ def test_values_are_encrypted_at_rest(store: VaultStore, vault_engine: Engine) -
     store.register(CASE, EntityType.PERSON, values[0])
     store.register(CASE, EntityType.IBAN, values[1])
     store.store_raw_message(CASE, "msg-1", "Ich bin Jolanthe Brückner-Hasselbach.")
-    dump = b""
+    # Each column's own bytes, kept apart: repr() would write ciphertext as escapes, and an escape
+    # such as "\x93" followed by the bytes "704" reads "3704" (a false alarm seen in CI).
+    columns: list[bytes] = []
     with vault_engine.connect() as conn:
         for table in ("case_key", "vault_entry", "vault_variant", "raw_message"):
             for row in conn.execute(text(f"SELECT * FROM {table}")):  # noqa: S608 - fixed names
-                dump += repr(tuple(row)).encode()
+                columns += [v if isinstance(v, bytes) else str(v).encode() for v in row]
     for needle in (b"Jolanthe", b"Hasselbach", b"jolanthe", b"DE89", b"3704"):
-        assert needle not in dump
+        assert not any(needle in column for column in columns)
 
 
 def test_reveal_policy_and_audit(store: VaultStore, audit_sink: InMemoryAuditSink) -> None:
