@@ -5,11 +5,11 @@ import { useState } from "react";
 import { api, download, type View } from "@/lib/api";
 import { EXPORT_STATUS, REPORT_STATUS, dateTime, label } from "@/lib/format";
 
+import { type Citation, CitedText, type Source, SourceExcerpt } from "./CitedText";
 import { RealToggle } from "./RealToggle";
 import { messageOf, useLoad } from "./useLoad";
 
 type ReportRow = { id: string; status: string; trigger: string; created_at: string; finished_at: string | null };
-type Citation = { kind: string; display: string; status: string; reason: string; version_date: string | null };
 type Assessment = {
   issue: string;
   title: string;
@@ -23,6 +23,7 @@ type Assessment = {
   citations: Citation[];
   unverified: number;
   entscheidungen_ungeprueft?: { display: string; raw: string }[];
+  sources?: Source[];
 };
 type Report = {
   summary: { fristen: { title: string; end_text: string; urgent: boolean; expired: boolean }[] };
@@ -151,15 +152,27 @@ export function ReportsTab({ caseId, lawyer }: { caseId: string; lawyer: boolean
                 )
                   .filter(([, text]) => text)
                   .map(([title, text]) => (
-                    <p key={title}>
-                      <strong>{title}:</strong> {text}
-                    </p>
+                    <div key={title} className="para">
+                      <strong>{title}:</strong> <CitedText text={text} citations={a.citations} sources={a.sources ?? []} />
+                    </div>
                   ))}
                 <ul className="note">
                   {a.citations.map((c) => (
                     <li key={`${c.kind}-${c.display}`} className={`citation ${c.status}`}>
-                      {c.status === "verified" ? "✓" : "✗"} {c.display}
-                      {c.version_date ? ` (Stand ${c.version_date})` : ""}
+                      {c.status === "verified" && c.excerpt ? (
+                        <details>
+                          <summary>
+                            ✓ {c.display}
+                            {c.version_date ? ` (Stand ${c.version_date})` : ""}
+                          </summary>
+                          <SourceExcerpt excerpt={c.excerpt} quote={c.highlight} url={c.url} />
+                        </details>
+                      ) : (
+                        <>
+                          {c.status === "verified" ? "✓" : "✗"} {c.display}
+                          {c.version_date ? ` (Stand ${c.version_date})` : ""}
+                        </>
+                      )}
                     </li>
                   ))}
                 </ul>

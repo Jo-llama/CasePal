@@ -148,6 +148,7 @@ class CheckedCitation:
     title: str | None = None
     provided: bool = False  # was among the sources given to the model
     chunk_ids: tuple[str, ...] = field(default=())
+    excerpt: str | None = None  # the source text, shortened, to show where it is cited
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -160,7 +161,28 @@ class CheckedCitation:
             "version_date": self.version_date,
             "title": self.title,
             "provided": self.provided,
+            "excerpt": self.excerpt,
+            "highlight": self.citation.value if self.citation.kind == "quote" else None,
         }
+
+
+EXCERPT_CHARS = 1500
+
+
+def shorten(text: str, around: int | None = None) -> str:
+    """At most ``EXCERPT_CHARS`` (plus ellipses), starting a little before ``around``."""
+    text = text.strip()
+    if len(text) <= EXCERPT_CHARS:
+        return text
+    start = 0 if around is None else max(0, around - EXCERPT_CHARS // 3)
+    start = min(start, len(text) - EXCERPT_CHARS)
+    end = start + EXCERPT_CHARS
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
+def _excerpt(chunks: Sequence[IndexedChunk]) -> str:
+    ordered = sorted(chunks, key=lambda ch: ch.locator)
+    return shorten("\n".join(ch.text for ch in ordered))
 
 
 def _norm_display(c: Citation) -> str:
@@ -214,6 +236,7 @@ class CitationVerifier:
             title=first.heading,
             provided=any(ch.id in provided for ch in chunks),
             chunk_ids=tuple(ch.id for ch in chunks),
+            excerpt=_excerpt(chunks),
         )
 
     async def _decision(self, c: Citation, provided: set[str]) -> CheckedCitation:
@@ -236,6 +259,7 @@ class CitationVerifier:
             title=first.title,
             provided=any(ch.id in provided for ch in chunks),
             chunk_ids=tuple(ch.id for ch in chunks),
+            excerpt=_excerpt([ch for ch in chunks if ch.doc_key == first.doc_key]),
         )
 
     @staticmethod
@@ -243,6 +267,7 @@ class CitationVerifier:
         needle = normalise(c.value or "")
         for chunk in provided:
             if needle and needle in normalise(chunk.text):
+                at = chunk.text.casefold().find((c.value or "").casefold()[:40])
                 return CheckedCitation(
                     c,
                     "verified",
@@ -251,5 +276,6 @@ class CitationVerifier:
                     url=chunk.url,
                     provided=True,
                     chunk_ids=(chunk.id,),
+                    excerpt=shorten(chunk.text, at if at >= 0 else None),
                 )
         return CheckedCitation(c, "unverified", "not_in_sources", (c.value or "")[:80])

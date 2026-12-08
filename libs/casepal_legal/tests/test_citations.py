@@ -5,7 +5,7 @@ from fakes import GII, KSCHG_XML, NEURIS, neuris_decision
 
 from casepal_legal.adapters.gii import parse_gii
 from casepal_legal.adapters.neuris import parse_neuris_decision
-from casepal_legal.citations import CitationVerifier, extract, strip_decisions
+from casepal_legal.citations import EXCERPT_CHARS, CitationVerifier, extract, strip_decisions
 from casepal_legal.config import GiiLaw
 from casepal_legal.index.memory import MemoryIndex
 from casepal_legal.model import IndexedChunk, build_chunks
@@ -118,6 +118,26 @@ async def test_verification(setup: tuple[CitationVerifier, list[IndexedChunk]]) 
     assert result["7 AZR 123/98"] == ("unverified", "not_in_index")
     statuses = [c for c in await verifier.check(text, provided) if c.citation.kind == "quote"]
     assert [q.status for q in statuses] == ["verified", "unverified"]
+
+
+async def test_a_verified_citation_carries_the_source_text(
+    setup: tuple[CitationVerifier, list[IndexedChunk]],
+) -> None:
+    verifier, provided = setup
+    text = (
+        "Nach § 4 S. 1 KSchG (BAG 9 AZR 901/99) gilt: "
+        "„innerhalb von drei Wochen nach Zugang der schriftlichen Kündigung Klage“; § 999 BGB."
+    )
+    checked = {c.display: c for c in await verifier.check(text, provided)}
+    norm = checked["§ 4 KSchG"]
+    assert "drei Wochen" in (norm.excerpt or "")
+    assert norm.as_dict()["excerpt"] == norm.excerpt
+    assert checked["BAG, Urteil vom 15.05.2024 – 9 AZR 901/99"].excerpt
+    quote = next(c for c in checked.values() if c.citation.kind == "quote")
+    assert "innerhalb von drei Wochen" in (quote.excerpt or "")
+    assert quote.as_dict()["highlight"] == quote.citation.value
+    assert checked["§ 999 BGB"].excerpt is None
+    assert all(len(c.excerpt or "") <= EXCERPT_CHARS + 2 for c in checked.values())
 
 
 async def test_quotes_must_come_from_provided_sources(

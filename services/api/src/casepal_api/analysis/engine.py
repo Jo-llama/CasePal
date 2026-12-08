@@ -45,7 +45,7 @@ from casepal_core.logging import get_logger
 from casepal_core.prompts import PromptRegistry, TrustedPrompt
 from casepal_core.sealed import restore
 from casepal_legal.catalogue import Issue, IssueCatalogue, Selected
-from casepal_legal.citations import CitationVerifier, strip_decisions
+from casepal_legal.citations import CheckedCitation, CitationVerifier, shorten, strip_decisions
 from casepal_legal.deadlines import Deadline
 from casepal_legal.fassung import NEAR_MONTHS, Fassung, classify
 from casepal_legal.index.base import SearchFilters
@@ -493,12 +493,33 @@ class AnalysisEngine:
             "norms_missing_in_index": sources.norms_missing,
             "status": status,
             **{f: texts[f] for f in FIELDS},
-            "citations": [c.as_dict() for c in checked],
+            "citations": [await self._citation(case_id, c) for c in checked],
             "unverified": unverified,
             "entscheidungen_ungeprueft": apart,
-            "sources": [{"label": s.label, "chunk_id": s.chunk.id} for s in sealed],
+            "sources": [
+                {
+                    "label": s.label,
+                    "chunk_id": s.chunk.id,
+                    "citation": s.chunk.citation,
+                    "url": s.chunk.url,
+                    "excerpt": shorten(s.chunk.text),
+                }
+                for s in sealed
+            ],
             "sources_excluded": len(sources.sealed.excluded),
         }
+
+    async def _citation(self, case_id: str, checked: CheckedCitation) -> dict[str, Any]:
+        """The citation with its source text, unless that text was not cleared for this case.
+
+        Sources given to the model passed the case-dictionary check (ADR-0021); a text the
+        verifier found elsewhere in the index is checked here before it is stored.
+        """
+        out = checked.as_dict()
+        excerpt = checked.excerpt
+        if excerpt and not checked.provided and await self._contains_case_entity(case_id, excerpt):
+            out["excerpt"] = None
+        return out
 
     # ---- deterministic sections -------------------------------------------------------------
 

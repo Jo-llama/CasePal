@@ -461,6 +461,20 @@ def test_fabricated_citations_are_flagged(
         {"display": "9 AZR 111/11", "raw": "BAG 9 AZR 111/11"}
     ]
     assert any(g["kind"] == "unchecked_decisions" for g in report["luecken"])
+
+    # the source text sits with each citation and each [Q…] label, for the place it is cited
+    by_display = {c["display"]: c for c in klagefrist["citations"]}
+    assert "drei Wochen" in by_display["§ 4 KSchG"]["excerpt"]
+    assert by_display["§ 999 BGB"]["excerpt"] is None
+    assert quote["excerpt"]
+    assert quote["highlight"]
+    assert klagefrist["sources"]
+    for s in klagefrist["sources"]:
+        assert s["label"].startswith("[Q")
+        assert s["excerpt"]
+        assert s["citation"]
+    # 2 AZR 977/99 also names a decision that mentions the case: its text never lands here
+    assert not any(name in json.dumps(report, ensure_ascii=False) for name in REAL_NAMES)
     lawyer = auth("lawyer-1", LAWYER)
     report_id, _ = _report(client, auth, session.case_id)
     pdf = client.get(
