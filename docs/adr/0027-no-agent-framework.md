@@ -42,11 +42,22 @@ and known in advance (the template's points, about fifteen for a Kündigung).
   question planner: a pure function of the facts and a dependency config in the template
   (`betriebsrat` → its hearing date, `abfindungsangebot` → its deadline and form) that picks the
   next point, deadline-relevant points first. The model then only words that question.
-- **An eval harness measures the questioning.** Synthetic client personas play conversations
-  through the agent (`tests/eval`), and the report counts questions about points already covered,
-  rounds until every required point is recorded, missing deadline-relevant points, and any
-  assessment or advice the assistant must not give. Prompt and planner changes are judged against
-  it.
+- **An eval harness measures the questioning.** `scripts/demo.sh eval`
+  (`casepal_api.demo.intake_eval`) plays synthetic client personas against the running local
+  stack: one tells the whole story first, one drops all documents before writing anything, one
+  opens with a single line and does not know some answers. Each answers from the presenter's
+  sheet; after every answer the harness reads the recorded facts through the staff API. The
+  report (`.data/intake-eval-report.json`) counts points asked again, points only a document
+  covers asked as if nothing were known, when the date of receipt is known, answers with more
+  than two points, assessment or advice, "everything is recorded" while required points are
+  open, required points the client answered, and whether the run ended with the summary ready or
+  stuck. What a question is about is found by keywords (reviewable; `unrecognised` shows where
+  they fall short). Prompt and planner changes are judged against it.
+- **Baseline (2026-12-08, GPT-4.1):** all three personas end stuck. The model stops asking and
+  says everything is recorded while required points are open (it skipped `record_fact` for
+  answers given, or never asked); with documents first it recorded a quarter of the required
+  points from a detailed opening. The code rightly keeps the summary closed, so the client is left
+  with "Ihre Angaben sind vollständig" and nothing to do. This is what the planner has to fix.
 
 ## Consequences
 

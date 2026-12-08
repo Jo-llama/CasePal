@@ -4,6 +4,7 @@
 #   scripts/demo.sh up           start the stack, load the legal sources once, create a demo case
 #   scripts/demo.sh case         create another fresh demo case (new client link)
 #   scripts/demo.sh save-report  keep the newest finished report (the rehearsal's) as a fallback
+#   scripts/demo.sh eval         play synthetic clients against the stack, score the questioning
 #   scripts/demo.sh offline      no model endpoint: scripted answers (config/demo), new case
 #   scripts/demo.sh online       back to the model in .env, new case
 #   scripts/demo.sh status       what is running, which model, how many legal sources
@@ -118,6 +119,7 @@ case "${1:-}" in
   up) up ;;
   case) preflight; new_case ;;
   save-report) save_report ;;
+  eval) uv run --quiet python -m casepal_api.demo.intake_eval "${@:2}" ;;
   offline) preflight; offline ;;
   online) preflight; online ;;
   status) status ;;
@@ -129,5 +131,5 @@ case "${1:-}" in
     up
     ;;
   down) docker compose down ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
