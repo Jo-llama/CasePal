@@ -40,6 +40,7 @@ class Question:
 class DemoScript:
     opening: str
     document_reply: str
+    document_first: str  # documents dropped before the client said anything
     closing: str
     note: str
     questions: tuple[Question, ...]
@@ -58,6 +59,7 @@ def load_script(path: Path) -> DemoScript:
     return DemoScript(
         opening=data["opening"].strip(),
         document_reply=data["document_reply"].strip(),
+        document_first=data["document_first"].strip(),
         closing=data["closing"].strip(),
         note=data.get("note", "").strip(),
         questions=questions,
@@ -95,6 +97,8 @@ class ScriptResponder:
             return MockStep(text=self._question(messages))
         if self._text("document_check_task") in content:
             return MockStep()  # reading a page: nothing to say to the client
+        if self._text("document_check_first") in content:
+            return MockStep(text=self._script.document_first)
         if self._text("document_check_reply") in content:
             return MockStep(text=f"{self._script.document_reply} {self._question(messages)}")
         return self._answer(messages, content)

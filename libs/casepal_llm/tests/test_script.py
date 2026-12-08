@@ -23,6 +23,7 @@ SCRIPT = """
 note = "(Demo)"
 opening = "Danke für Ihre Nachricht."
 document_reply = "Danke, ich habe die Unterlage gelesen."
+document_first = "Danke für Ihre Unterlagen. Was ist passiert?"
 closing = "Ich habe alles notiert."
 
 [[questions]]
@@ -238,6 +239,15 @@ def test_document_pages_are_read_silently_and_the_reply_asks_on(
     )
     assert reply.text.startswith("Danke, ich habe die Unterlage gelesen.")
     assert "Gibt es einen Betriebsrat?" in reply.text
+
+
+def test_documents_before_any_words_ask_for_the_story(
+    respond: ScriptResponder, prompts: PromptRegistry
+) -> None:
+    first = {"role": "user", "content": _p(prompts, "document_check_first") + "Unterlage: x"}
+    reply = respond(_intake(prompts, ["betriebsrat"], first))
+    assert reply.text == "Danke für Ihre Unterlagen. Was ist passiert?"
+    assert reply.tool_calls == ()
 
 
 def _analysis(title: str) -> WireRequest:

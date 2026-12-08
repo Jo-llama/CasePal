@@ -22,7 +22,7 @@ from casepal_api.agent.locks import CaseLocks, InProcessCaseLocks
 from casepal_api.agent.reidentify import StreamReidentifier, reidentify
 from casepal_api.agent.template_prompts import CERTAINTIES, CLIENT_SOURCES
 from casepal_api.agent.tools import MAX_VALUE_CHARS, RECORD_FACT, REQUEST_DOCUMENT, tool_specs
-from casepal_api.db import Case, DocumentRequest, Fact, Message
+from casepal_api.db import Case, Document, DocumentRequest, Fact, Message
 from casepal_api.gate import Blocked, IntakeGate
 from casepal_api.templates import CaseTemplate, TemplateRegistry
 from casepal_core.logging import get_logger
@@ -112,6 +112,15 @@ class FactSource:
     page: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentToRead:
+    """A ready document's pseudonymised pages, for the cross-check."""
+
+    document_id: str
+    checklist_key: str | None
+    pages: Sequence[tuple[int, VerifiedPseudonymisedText]]
+
+
 def _replaces(source: FactSource, old: Fact) -> bool:
     """A new fact replaces an earlier one of the same key only from the same side: the person's
     account replaces their earlier account; a document's reading replaces that document's earlier
@@ -191,6 +200,19 @@ class IntakeAgent:
             return True
         return self._agent_rounds(case_id) >= template.max_rounds
 
+    def _client_has_spoken(self, case_id: str) -> bool:
+        with self._sessions() as s:
+            first = s.scalar(
+                select(Message.id)
+                .where(
+                    Message.case_id == case_id,
+                    Message.sender == "client",
+                    Message.status == "accepted",
+                )
+                .limit(1)
+            )
+        return first is not None
+
     def _agent_rounds(self, case_id: str) -> int:
         with self._sessions() as s:
             return int(
@@ -213,6 +235,12 @@ class IntakeAgent:
 
     # ---- request building ---------------------------------------------------------------
 
+    @staticmethod
+    def _type_name(template: CaseTemplate, doc_type: str | None) -> str:
+        if doc_type and template.document_type(doc_type):
+            return f"doc_type/{template.id}/{doc_type}"
+        return "doc_type/other"
+
     def _state_message(self, case_id: str, template: CaseTemplate) -> ChatMessage:
         parts: list[Part] = [self._p("state_facts_header")]
         facts = self.current_facts(case_id)
@@ -232,20 +260,36 @@ class IntakeAgent:
                 nl,
             ]
         have = self._answered(facts)
+        documented = {f.key for f in facts if f.source_kind == "document"}
         missing = [k for k in template.required_keys if k not in have]
         parts.append(self._p("state_open_header"))
-        parts += [p for k in missing for p in (self._p(f"fact_key/{template.id}/{k}"), nl)] or [
-            self._p("none"),
-            nl,
-        ]
+        for k in missing:
+            parts.append(self._p(f"fact_key/{template.id}/{k}"))
+            if k in documented:
+                parts.append(self._p("state_open_documented"))
+            parts.append(nl)
+        if not missing:
+            parts += [self._p("none"), nl]
         with self._sessions() as s:
             requested = list(
                 s.scalars(
                     select(DocumentRequest.checklist_key).where(DocumentRequest.case_id == case_id)
                 )
             )
+            uploaded = list(
+                s.scalars(
+                    select(Document.doc_type)
+                    .where(Document.case_id == case_id, Document.status == "ready")
+                    .order_by(Document.created_at)
+                )
+            )
         parts.append(self._p("state_documents_header"))
         parts += [self._p(f"doc/{template.id}/{k}") for k in requested] or [self._p("none"), nl]
+        parts.append(self._p("state_uploaded_header"))
+        parts += [self._p(self._type_name(template, t)) for t in uploaded] or [
+            self._p("none"),
+            nl,
+        ]
         if self._agent_rounds(case_id) >= template.max_rounds:
             parts.append(self._p("state_rounds_exhausted"))
         return ChatMessage(Role.SYSTEM, tuple(parts))
@@ -323,6 +367,9 @@ class IntakeAgent:
         key, value, certainty = args["key"].text, args["value"], args["certainty"].text
         if key not in template.fact_keys or certainty not in CERTAINTIES:
             return False
+        if source.kind == "document" and certainty == "unbekannt":
+            return False  # a document says something or nothing; only the person can not know
+
         if not value.text.strip() or len(value.text) > MAX_VALUE_CHARS:
             return False
         with self._sessions.begin() as s:
@@ -525,45 +572,79 @@ class IntakeAgent:
         checklist_key: str | None,
         pages: Sequence[tuple[int, VerifiedPseudonymisedText]],
     ) -> AsyncIterator[AgentEvent]:
-        """Read each pseudonymised page (facts get document + page as source), then answer the
-        client with at most two questions about contradictions with their account."""
+        async for event in self.documents_turn(
+            case_id, invitation_id, [DocumentToRead(document_id, checklist_key, pages)]
+        ):
+            yield event
+
+    def _read_from(
+        self, case_id: str, template: CaseTemplate, documents: Sequence[DocumentToRead]
+    ) -> list[Part]:
+        """Per document: its label, then what was read from it, so the answer cannot mix up
+        which document said what."""
+        facts = self.current_facts(case_id)
+        sep, nl = self._p("separator"), self._p("newline")
+        parts: list[Part] = [nl]
+        for doc in documents:
+            parts.append(self._p(self._label_name(template, doc.checklist_key)))
+            own = [f for f in facts if f.source_document_id == doc.document_id]
+            for f in own:
+                value = restore(f.value_provenance, f.value, case_id, f.value_receipt)
+                parts += [self._p(f"fact_key/{template.id}/{f.key}"), sep, value, nl]  # type: ignore[list-item]
+            if not own:
+                parts += [self._p("none"), nl]
+        return parts
+
+    @staticmethod
+    def _label_name(template: CaseTemplate, checklist_key: str | None) -> str:
+        if checklist_key and template.document(checklist_key):
+            return f"doc_label/{template.id}/{checklist_key}"
+        return "doc_label/other"
+
+    async def documents_turn(
+        self, case_id: str, invitation_id: str, documents: Sequence[DocumentToRead]
+    ) -> AsyncIterator[AgentEvent]:
+        """Read each pseudonymised page of each document (facts get document + page as source),
+        then answer the client once. Documents dropped before the client has said anything get a
+        short summary and a request to tell what happened; otherwise the answer asks at most two
+        questions about contradictions with their account."""
         async with self._locks.hold(case_id):
             template = self.template_for(case_id)
-            label_name = (
-                f"doc_label/{template.id}/{checklist_key}"
-                if checklist_key and template.document(checklist_key)
-                else "doc_label/other"
-            )
             base = self._history(case_id)
-            for page_no, text in pages:
-                page_message = ChatMessage(
-                    Role.USER,
-                    (
-                        self._p("document_check_page"),
-                        self._p(label_name),
-                        self._p("data_block_open"),
-                        text,
-                        self._p("data_block_close"),
-                        self._p("document_check_task"),
-                    ),
-                )
-                async for event in self._rounds(
-                    case_id,
-                    template,
-                    [*base, page_message],
-                    {},
-                    FactSource("document", document_id=document_id, page=page_no),
-                    visible=False,
-                ):
-                    yield event
+            first = not self._client_has_spoken(case_id)
+            for doc in documents:
+                label_name = self._label_name(template, doc.checklist_key)
+                for page_no, text in doc.pages:
+                    page_message = ChatMessage(
+                        Role.USER,
+                        (
+                            self._p("document_check_page"),
+                            self._p(label_name),
+                            self._p("data_block_open"),
+                            text,
+                            self._p("data_block_close"),
+                            self._p("document_check_task"),
+                        ),
+                    )
+                    async for event in self._rounds(
+                        case_id,
+                        template,
+                        [*base, page_message],
+                        {},
+                        FactSource("document", document_id=doc.document_id, page=page_no),
+                        visible=False,
+                    ):
+                        yield event
             mapping = await self.client_mapping(case_id, invitation_id)
-            reply = ChatMessage(Role.USER, (self._p("document_check_reply"), self._p(label_name)))
+            task = self._p("document_check_first" if first else "document_check_reply")
+            reply = ChatMessage(Role.USER, (task, *self._read_from(case_id, template, documents)))
+            only = documents[0].document_id if len(documents) == 1 else None
             async for event in self._rounds(
                 case_id,
                 template,
                 [*base, reply],
                 mapping,
-                FactSource("document", document_id=document_id),
+                FactSource("document", document_id=only),
             ):
                 yield event
             yield TurnDone(self.summary_ready(case_id, template))

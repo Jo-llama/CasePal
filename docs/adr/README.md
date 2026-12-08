@@ -26,3 +26,4 @@
 - [ADR-0024: Statute versions on the Stichtag](0024-historical-statute-versions.md)
 - [ADR-0025: A document's statements stand beside the client's account](0025-document-statements-beside-the-account.md)
 - [ADR-0026: Documents are named by their content, never by their file name](0026-document-names-from-content.md)
+- [ADR-0027: No agent framework; the intake is steered by code and measured by an eval harness](0027-no-agent-framework.md)

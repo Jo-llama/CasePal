@@ -26,7 +26,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from casepal_api.agent.agent import Delta, DocumentRequested, MessageBlocked, TurnDone
+from casepal_api.agent.agent import (
+    Delta,
+    DocumentRequested,
+    DocumentToRead,
+    MessageBlocked,
+    TurnDone,
+)
 from casepal_api.db import Case, Document, DocumentRequest, Fact, Message, SummaryConfirmation
 from casepal_api.documents import UploadError
 from casepal_api.gate import Blocked, GateError
@@ -316,33 +322,54 @@ def list_documents(session: ClientSessionDep, svc: Svc) -> dict[str, Any]:
     }
 
 
+class CheckDocumentsBody(BaseModel):
+    document_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+@router.post("/documents/check")
+async def check_documents(
+    body: CheckDocumentsBody, session: ClientSessionDep, svc: Svc
+) -> StreamingResponse:
+    """Several documents dropped at once: the agent reads them all and answers once (SSE)."""
+    return _check(session, svc, list(dict.fromkeys(body.document_ids)))
+
+
 @router.post("/documents/{document_id}/check")
 async def check_document(
     document_id: str, session: ClientSessionDep, svc: Svc
 ) -> StreamingResponse:
     """The agent reads the pseudonymised pages and asks about contradictions (SSE)."""
-    doc = next((d for d in svc.documents.for_case(session.case_id) if d.id == document_id), None)
-    if doc is None:
+    return _check(session, svc, [document_id])
+
+
+def _check(session: ActiveSession, svc: Services, document_ids: list[str]) -> StreamingResponse:
+    own = {d.id: d for d in svc.documents.for_case(session.case_id)}
+    if any(i not in own for i in document_ids):
         raise HTTPException(status_code=404)
-    if doc.status != "ready" or doc.checked:
-        raise HTTPException(
-            status_code=409, detail=doc.status if doc.status != "ready" else "checked"
+    for doc in (own[i] for i in document_ids):
+        if doc.status != "ready" or doc.checked:
+            raise HTTPException(
+                status_code=409, detail=doc.status if doc.status != "ready" else "checked"
+            )
+    documents = [
+        DocumentToRead(
+            i,
+            own[i].checklist_key,
+            [
+                (p.page_no, restore("pseudonymised", p.text, session.case_id, p.receipt))  # type: ignore[misc]
+                for p in svc.documents.pages(session.case_id, i)
+                if p.text and p.receipt
+            ],
         )
-    pages = [
-        (p.page_no, restore("pseudonymised", p.text, session.case_id, p.receipt))
-        for p in svc.documents.pages(session.case_id, document_id)
-        if p.text and p.receipt
+        for i in document_ids
     ]
-    svc.documents.mark_checked(document_id)
+    for i in document_ids:
+        svc.documents.mark_checked(i)
 
     async def events() -> AsyncIterator[bytes]:
         try:
-            async for event in svc.agent.document_turn(
-                session.case_id,
-                session.invitation_id,
-                document_id,
-                doc.checklist_key,
-                pages,  # type: ignore[arg-type]
+            async for event in svc.agent.documents_turn(
+                session.case_id, session.invitation_id, documents
             ):
                 if isinstance(event, Delta):
                     yield _sse({"type": "delta", "text": event.text})

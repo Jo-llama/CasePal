@@ -12,8 +12,10 @@ file is which. Showing the file name is not an option: names such as
 ## Decision
 
 - **Many files at once.** The client page has a drop area and a multi-file picker. All files are
-  uploaded first, so the worker processes them in parallel; the agent then reads them one after
-  the other. A file that is too large or unreadable does not stop the others.
+  uploaded first, so the worker processes them in parallel; the agent then reads them all and
+  answers once (`POST /intake/documents/check`, added 2026-12-08). Documents dropped before the
+  client has written anything get a short summary, grouped by document, and a request to tell
+  what happened. A file that is too large or unreadable does not stop the others.
 - **No file name leaves the browser.** The upload names every file `upload`. The server never
   used the name; now it does not receive it either.
 - **A generic name from the content, by code.** The template lists `document_types` (key,

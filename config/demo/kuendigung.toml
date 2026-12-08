@@ -13,6 +13,8 @@ Fragen, damit Ihre Anwältin bzw. Ihr Anwalt den Fall schnell einschätzen kann.
 
 document_reply = "Vielen Dank, ich habe die Unterlage gelesen und zu Ihrem Fall genommen."
 
+document_first = """Vielen Dank, ich habe Ihre Unterlagen gelesen und zu Ihrem Fall genommen. Bitte schildern Sie mir jetzt in eigenen Worten, was passiert ist und was Sie wissen möchten."""
+
 closing = """Vielen Dank, ich habe alles Wichtige notiert. Bitte prüfen Sie jetzt die \
 Zusammenfassung."""
 

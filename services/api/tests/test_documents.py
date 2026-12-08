@@ -12,7 +12,8 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import sessionmaker
 
 from casepal_api.auth import StaffRole
-from casepal_api.db import DocumentPage, DocumentRequest, Fact, ReviewItem
+from casepal_api.db import DocumentPage, DocumentRequest, Fact, Message, ReviewItem
+from casepal_core.prompts import PromptRegistry
 from casepal_core.sealed import ReceiptKey, VerifiedPseudonymisedText
 from casepal_docs.blobstore import InMemoryBlobStore
 from casepal_docs.scanner import EICAR
@@ -326,6 +327,160 @@ def test_the_clients_choice_of_item_stands_and_an_unknown_document_stays_generic
     assert (doc["type_label"], doc["checklist_key"]) == ("Gehaltsabrechnung", "arbeitsvertrag")
     other = _upload(client, make_pdf(["Rezept: Mehl, Zucker, Eier."]), key=None).json()
     assert (other["type_label"], other["checklist_key"]) == (None, None)
+
+
+def _check_all(client: TestClient, document_ids: list[str]) -> str:
+    r = client.post("/intake/documents/check", json={"document_ids": document_ids}, headers=H)
+    assert r.status_code == 200, r.text
+    events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    return "".join(e["text"] for e in events if e["type"] == "delta")
+
+
+def test_documents_dropped_before_any_words_get_one_summary_and_a_request_for_the_story(
+    client: TestClient, session: Invite, app_engine: Engine,
+    mock_backend: ScriptedBackend, recording: RecordingBackend, prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    # The client drops documents before saying anything: the assistant reads them all, then
+    # answers once, saying what it read and asking the client to tell what happened.
+    letter = _upload(client, LETTER, key=None).json()
+    payslip = _upload(client, PAYSLIP, key=None).json()
+    mock_backend._queue.extend(
+        [
+            MockStep(text=""),  # reads the letter
+            MockStep(text=""),  # reads the payslip
+            MockStep(
+                text="Sie haben eine Kündigung und eine Abrechnung geschickt. Was ist passiert?"
+            ),
+        ]
+    )
+    reply = _check_all(client, [letter["id"], payslip["id"]])
+    assert reply == "Sie haben eine Kündigung und eine Abrechnung geschickt. Was ist passiert?"
+
+    answer = recording.records[-1].text
+    assert prompts.get("document_check_first").text.strip() in answer
+    assert prompts.get("document_check_reply").text.strip() not in answer
+    assert "Kündigungsschreiben" in answer
+    assert "Gehaltsabrechnungen" in answer
+    assert "Ommerborn" not in "".join(r.text for r in recording.records)
+    with sessionmaker(app_engine)() as s:
+        messages = s.scalars(select(Message).where(Message.sender == "agent")).all()
+    assert len(messages) == 1  # one answer for the whole drop
+    listed = {
+        d["id"]: d["checked"]
+        for d in client.get("/intake/documents", headers=H).json()["documents"]
+    }
+    assert listed == {letter["id"]: True, payslip["id"]: True}
+    assert _check_all_status(client, [letter["id"]]) == 409
+
+
+def _check_all_status(client: TestClient, document_ids: list[str]) -> int:
+    return client.post(
+        "/intake/documents/check", json={"document_ids": document_ids}, headers=H
+    ).status_code
+
+
+def test_documents_after_the_story_are_checked_against_it(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend,
+    recording: RecordingBackend, prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    mock_backend._queue.append(MockStep(text="Wann kam der Brief an?"))
+    client.post("/intake/messages", json={"text": "Mir wurde gekündigt."}, headers=H)
+    letter = _upload(client, LETTER, key=None).json()
+    mock_backend._queue.extend([MockStep(text=""), MockStep(text="Danke für das Schreiben.")])
+    _check_all(client, [letter["id"]])
+    answer = recording.records[-1].text
+    assert prompts.get("document_check_reply").text.strip() in answer
+    assert prompts.get("document_check_first").text.strip() not in answer
+
+
+def _read_fact(key: str, value: str) -> MockStep:
+    call = WireToolCall(
+        "r1", "record_fact", json.dumps({"key": key, "value": value, "certainty": "sicher"})
+    )
+    return MockStep(tool_calls=(call,))
+
+
+def test_the_summary_of_dropped_documents_says_what_each_one_contains(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend,
+    recording: RecordingBackend,
+) -> None:  # fmt: skip
+    # The summary is written from what was read, grouped by document, so the model cannot mix
+    # up which document said what.
+    letter = _upload(client, LETTER, key=None).json()
+    payslip = _upload(client, PAYSLIP, key=None).json()
+    mock_backend._queue.extend(
+        [
+            _read_fact("unterzeichner", "Laut Kündigungsschreiben: [VORGESETZTER_1]"),
+            MockStep(text=""),
+            _read_fact("bruttogehalt", "Laut Gehaltsabrechnung: 3.630,00 EUR"),
+            MockStep(text=""),
+            MockStep(text="Was ist passiert?"),
+        ]
+    )
+    _check_all(client, [letter["id"], payslip["id"]])
+    reply = recording.records[-1].text.split("Unterlagen:", 1)[1]
+    letter_part, payslip_part = reply.split("Unterlage: Die letzten drei Gehaltsabrechnungen")
+    assert "Laut Kündigungsschreiben: [VORGESETZTER_1]" in letter_part
+    assert "Laut Gehaltsabrechnung: 3.630,00 EUR" in payslip_part
+    assert "Gehaltsabrechnung" not in letter_part.split("Unterlage: Kündigungsschreiben")[1]
+
+
+def test_a_point_a_document_already_answers_is_confirmed_not_asked_afresh(
+    client: TestClient, session: Invite, mock_backend: ScriptedBackend,
+    recording: RecordingBackend, prompts: PromptRegistry,
+) -> None:  # fmt: skip
+    letter = _upload(client, LETTER, key=None).json()
+    mock_backend._queue.extend(
+        [
+            _read_fact("abmahnungen", "Laut Abmahnung: verspätete Übergabe am 03.03.2026"),
+            MockStep(text=""),
+            MockStep(text="Was ist passiert?"),
+            MockStep(text="Danke."),
+        ]
+    )
+    _check_all(client, [letter["id"]])
+    client.post("/intake/messages", json={"text": "Mir wurde gekündigt."}, headers=H)
+    state = recording.records[-1].text
+    open_points = state.split("Noch offene Pflichtpunkte", 1)[1].split("##", 1)[0]
+    documented = prompts.get("state_open_documented").text.strip()
+    line = next(x for x in open_points.splitlines() if x.startswith("abmahnungen"))
+    assert documented in line
+    zugang = next(x for x in open_points.splitlines() if x.startswith("zugang_datum"))
+    assert documented not in zugang
+    uploaded = state.split(prompts.get("state_uploaded_header").text.strip(), 1)[1]
+    assert "Kündigungsschreiben" in uploaded.split("##", 1)[0]
+
+
+def test_a_document_that_says_nothing_about_a_point_records_nothing(
+    client: TestClient, session: Invite, app_engine: Engine, mock_backend: ScriptedBackend
+) -> None:
+    # A letter cannot say when it reached the client. "Zugang: unbekannt" from the letter would
+    # make the date that sets the Klagefrist look unclear to the lawyer: it is refused.
+    letter = _upload(client, LETTER, key=None).json()
+    unknown = WireToolCall(
+        "u1",
+        "record_fact",
+        json.dumps(
+            {
+                "key": "zugang_datum",
+                "value": "Laut Kündigungsschreiben: Zugang nicht angegeben",
+                "certainty": "unbekannt",
+            }
+        ),
+    )
+    mock_backend._queue.extend(
+        [MockStep(tool_calls=(unknown,)), MockStep(text=""), MockStep(text="Was ist passiert?")]
+    )
+    _check_all(client, [letter["id"]])
+    with sessionmaker(app_engine)() as s:
+        assert s.scalars(select(Fact)).all() == []
+
+
+def test_a_check_names_only_the_clients_own_ready_documents(
+    client: TestClient, session: Invite
+) -> None:
+    assert _check_all_status(client, []) == 422
+    assert _check_all_status(client, ["not-a-document"]) == 404
 
 
 async def test_procrastinate_runner_defers_a_job() -> None:
