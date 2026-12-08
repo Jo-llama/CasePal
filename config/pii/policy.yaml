@@ -92,6 +92,15 @@ keep_terms:
   - Mail
   - Adresse
   - Anschrift
+  # nouns of a dismissal letter NER took for a name, place or organisation (rehearsal: OCR text
+  # of the demo letter)
+  - Firmeneigentum
+  - Arbeitsmittel
+  - Beendigungszeitpunkt
+  - Beendigungsdatum
+  - Lagerleitung
+  - Lagerleiter
+  - Lagerleiterin
   # labels of printed e-mails (NER tags them once the names around them are tokens)
   - Cc
   - Bcc

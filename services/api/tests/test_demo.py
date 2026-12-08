@@ -94,6 +94,17 @@ def test_the_documents_carry_the_timeline(tmp_path: Path) -> None:
     assert "12.705,00" in text
 
 
+def test_documents_of_an_earlier_demo_day_are_removed(tmp_path: Path) -> None:
+    # The dated names move with the demo day; a stale e-mail of the day before would otherwise
+    # be uploaded next to the current one.
+    generate(timeline(date(2026, 12, 7)), tmp_path)
+    (tmp_path / "notes.txt").write_text("own file", encoding="utf-8")
+    files = generate(timeline(date(2026, 12, 8)), tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        [f.name for f in files] + ["notes.txt"]
+    )
+
+
 def test_the_handout_gives_the_client_lines_with_the_dates() -> None:
     t = timeline(date(2026, 12, 7))
     text = handout(t)

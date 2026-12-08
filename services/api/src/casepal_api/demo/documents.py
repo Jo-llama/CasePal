@@ -8,6 +8,7 @@ would.
 from __future__ import annotations
 
 import random
+import re
 from pathlib import Path
 
 from .timeline import Timeline, de, month_name, weekday
@@ -27,14 +28,28 @@ _LATIN1 = str.maketrans(
 
 
 def generate(t: Timeline, out: Path) -> list[Path]:
+    """The five client documents for the demo day. Documents of an earlier demo day (their
+    names carry its dates) are removed; other files in ``out`` are left alone."""
     out.mkdir(parents=True, exist_ok=True)
-    return [
+    files = [
         _kuendigung(t, out),
         _arbeitsvertrag(t, out),
         _abmahnung(t, out),
         _gehaltsabrechnungen(t, out),
         _email_angebot(t, out),
     ]
+    current = {f.name for f in files}
+    for stale in out.iterdir():
+        if _GENERATED.match(stale.name) and stale.name not in current:
+            stale.unlink()
+    return files
+
+
+# names this generator writes ("05_Email_Aufhebungsangebot_2026-12-05.pdf")
+_GENERATED = re.compile(
+    r"^0[1-5]_(?:Kuendigungsschreiben|Arbeitsvertrag|Abmahnung|Gehaltsabrechnungen|Email)"
+    r"[\w.-]*\.(?:pdf|jpg)$"
+)
 
 
 def eur(amount: float) -> str:
