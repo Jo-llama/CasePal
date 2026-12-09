@@ -38,6 +38,14 @@ def test_a_list_after_one_section_sign_continues_its_level() -> None:
     assert _norms("§§ 1, 23 KSchG") == [("KSchG", "§ 1", None), ("KSchG", "§ 23", None)]
 
 
+def test_following_sections_keep_their_law() -> None:
+    # demo report: "§§ 307 ff. BGB" lost its law ("§ 307 (Gesetz fehlt)")
+    assert _norms("kontrollfähig (§§ 307 ff. BGB, BAG 6 AZR 82/14)") == [("BGB", "§ 307", None)]
+    assert _norms("§ 622 f. BGB") == [("BGB", "§ 622", None)]
+    assert _norms("§ 1 Abs. 2 ff. KSchG") == [("KSchG", "§ 1", "2")]
+    assert _norms("§§ 305 ff. des BGB") == [("BGB", "§ 305", None)]
+
+
 def test_decisions_and_quotes() -> None:
     found = extract(
         "So BAG, Urteil vom 15.05.2024 – 9 AZR 901/99 (ECLI:DE:BAG:2024:150524.U.9AZR901.99.0): "
