@@ -29,6 +29,7 @@ _NORM = re.compile(
 )
 _LIST_ITEM = re.compile(_ONE)
 _ABS = re.compile(r"(?:Abs\.|Absatz)\s*(\d+[a-z]?)")
+_LEVEL = re.compile(_SUB_WORDS)
 _FILE_NUMBER = re.compile(r"\b\d{1,3}\s+[A-Z][A-Za-z]{0,5}\s+\d{1,5}/\d{2}\b(?:\s*\([A-Z]\))?")
 _ECLI = re.compile(r"\bECLI:[A-Z]{2}:[A-Z0-9]{1,7}:\d{4}:[A-Za-z0-9.]{1,40}\b")
 _QUOTE = re.compile(r"„([^“”\"]{20,600})[“”]|»([^«]{20,600})«|\"([^\"]{20,600})\"")
@@ -54,16 +55,31 @@ def extract(text: str) -> list[Citation]:
         if law in _NOT_LAWS:
             law = None
         sym = "Art." if m.group("sym").startswith("Art") else "§"
+        several = m.group("sym") == "§§"
+        section: str | None = None
+        paragraph: str | None = None
+        level: str | None = None  # the last sub level named: "Abs.", "S.", …
         for item in _LIST_ITEM.finditer(m.group("list")):
-            abs_match = _ABS.search(item.group("sub") or "")
+            sub = item.group("sub") or ""
+            if section is not None and not several and level is not None and not sub:
+                # "§ 622 Abs. 1 und 2": a bare number after one § continues the level named
+                # last (Abs. 2 of the same §), it is not a section of its own
+                if level in ("Abs.", "Absatz"):
+                    paragraph = item.group("sec")
+            else:
+                section = f"{sym} {item.group('sec')}"
+                abs_match = _ABS.search(sub)
+                paragraph = abs_match.group(1) if abs_match else None
+                levels = _LEVEL.findall(sub)
+                level = levels[-1] if levels else None
             out.append(
                 Citation(
                     kind="norm",
                     raw=m.group(0),
                     start=m.start(),
                     law=law,
-                    section=f"{sym} {item.group('sec')}",
-                    paragraph=abs_match.group(1) if abs_match else None,
+                    section=section,
+                    paragraph=paragraph,
                 )
             )
     for m in _FILE_NUMBER.finditer(text):

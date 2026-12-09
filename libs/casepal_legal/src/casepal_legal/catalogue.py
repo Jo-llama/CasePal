@@ -159,22 +159,26 @@ class IssueCatalogue:
             if issue.always:
                 out.append(Selected(issue, "always"))
                 continue
+            tenure = self._tenure_months(facts) if issue.tenure_below_months else None
+            if tenure is not None and issue.tenure_below_months is not None:
+                # the dates decide: a Probezeit clause in a years-old contract is no reason
+                if tenure < issue.tenure_below_months:
+                    out.append(Selected(issue, "tenure"))
+                continue
             hit = next((t for t in issue.triggers if t.matches(facts)), None)
             if hit is not None:
                 out.append(Selected(issue, f"trigger:{hit.fact}"))
-                continue
-            if issue.tenure_below_months and self._short_tenure(facts, issue.tenure_below_months):
-                out.append(Selected(issue, "tenure"))
         return out
 
     @staticmethod
-    def _short_tenure(facts: Mapping[str, Sequence[str]], months: int) -> bool:
+    def _tenure_months(facts: Mapping[str, Sequence[str]]) -> float | None:
+        """Months from the start of employment to receipt, if both dates are known."""
         start, end = TENURE_FACTS
         since = [d for v in facts.get(start, ()) for d in parse_dates(v)]
         received = [d for v in facts.get(end, ()) for d in parse_dates(v)]
         if not since or not received:
-            return False
-        return _months_between(since[0], received[0]) < months
+            return None
+        return _months_between(since[0], received[0])
 
     def query_for(self, issue: Issue) -> PublicLegalText:
         """The issue's public search text (from config), sealed for the retriever."""

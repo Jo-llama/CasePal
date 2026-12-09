@@ -26,6 +26,18 @@ def test_norm_forms() -> None:
     assert _norms("§ 5 GmbH") == [(None, "§ 5", None)]  # a company form is not a law
 
 
+def test_a_list_after_one_section_sign_continues_its_level() -> None:
+    # demo report: "Abs. 1 und 2" are two Absätze of § 622, not § 622 Abs. 1 and § 2 BGB
+    assert _norms("§ 622 Abs. 1 und 2 BGB") == [("BGB", "§ 622", "1"), ("BGB", "§ 622", "2")]
+    assert _norms("§ 622 Abs. 4 und 5 BGB") == [("BGB", "§ 622", "4"), ("BGB", "§ 622", "5")]
+    assert _norms("§ 622 Abs. 2, 3 BGB") == [("BGB", "§ 622", "2"), ("BGB", "§ 622", "3")]
+    # a list of Sätze stays in its Absatz
+    assert _norms("§ 1 Abs. 2 S. 1 und 2 KSchG") == [("KSchG", "§ 1", "2"), ("KSchG", "§ 1", "2")]
+    # after "§§" a number is a section
+    assert _norms("§§ 187 Abs. 1, 188 Abs. 2 BGB") == [("BGB", "§ 187", "1"), ("BGB", "§ 188", "2")]
+    assert _norms("§§ 1, 23 KSchG") == [("KSchG", "§ 1", None), ("KSchG", "§ 23", None)]
+
+
 def test_decisions_and_quotes() -> None:
     found = extract(
         "So BAG, Urteil vom 15.05.2024 – 9 AZR 901/99 (ECLI:DE:BAG:2024:150524.U.9AZR901.99.0): "
