@@ -25,6 +25,7 @@ _ONE = rf"(?P<sec>\d+[a-z]?)(?P<sub>{_SUB}*)"
 _SEP = r"\s*(?:,|und|bis|sowie|oder|i\.\s?V\.\s?m\.)\s*"
 _NORM = re.compile(
     rf"(?P<sym>§§?|Art\.|Artikel)\s*(?P<list>\d+[a-z]?{_SUB}*(?:{_SEP}(?:§\s*)?\d+[a-z]?{_SUB}*)*)"
+    r"(?:\s*ff?\.)?"  # "§§ 307 ff. BGB": the following sections, the law still follows
     rf"(?:\s+(?:des\s+|der\s+)?{_LAW})?"
 )
 _LIST_ITEM = re.compile(_ONE)
