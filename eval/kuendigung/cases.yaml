@@ -314,3 +314,14 @@ cases:
     expected:
       deadline: "2026-11-24"
       warnings: ["Bundesland des Arbeitsgerichts unbekannt"]
+
+  - id: k27
+    title: Probezeitklausel im Vertrag, aber seit Jahren beschäftigt
+    bundesland: NW
+    facts:
+      zugang_datum: "20.11.2026"
+      beschaeftigt_seit: "Laut Arbeitsvertrag: Beginn des Arbeitsverhältnisses am 01.03.2019."
+      vertragsart: "Laut Arbeitsvertrag: unbefristet, Vollzeit, Probezeit von sechs Monaten."
+    expected:
+      not_issues: [wartezeit]
+      deadline: "2026-12-11"
