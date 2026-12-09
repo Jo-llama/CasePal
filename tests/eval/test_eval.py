@@ -44,6 +44,8 @@ CASES = yaml.safe_load((REPO / "eval/kuendigung/cases.yaml").read_text(encoding=
 SNAPSHOT = REPO / "eval/legal_snapshot.json"
 REPORT = REPO / ".data" / "eval-report.json"
 MODEL_LAYER = os.environ.get("CASEPAL_EVAL_MODEL") == "1"
+# CASEPAL_EVAL_CASES=k01,k06,k27 runs only these cases (a cheaper model run)
+ONLY = {c.strip() for c in os.environ.get("CASEPAL_EVAL_CASES", "").split(",") if c.strip()}
 THRESHOLDS = {"citation_accuracy": 0.9, "cited_norm_recall": 0.7}
 
 
@@ -210,9 +212,12 @@ async def test_eval_set(eval_llm: tuple[LLMClient, ReceiptKey, PromptRegistry]) 
     llm, receipts, prompts = eval_llm
     index = await _index(llm, receipts)
     results = []
-    for case in CASES["cases"]:
+    cases = [c for c in CASES["cases"] if not ONLY or c["id"] in ONLY]
+    assert cases, f"no case among {sorted(ONLY)}"
+    for n, case in enumerate(cases, start=1):
         content = await _run_case(case, llm, receipts, prompts, index)
         results.append(_score(case, content))
+        print(f"[eval] {n}/{len(cases)} {case['id']}: {case['title']}", flush=True)
     summary = _summary(results)
     REPORT.parent.mkdir(exist_ok=True)
     REPORT.write_text(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -222,7 +227,8 @@ async def test_eval_set(eval_llm: tuple[LLMClient, ReceiptKey, PromptRegistry]) 
         f"citation accuracy {summary['citation_accuracy']:.2f} · cited norm recall "
         f"{summary['cited_norm_recall']:.2f} · model layer {MODEL_LAYER}"
     )
-    assert 20 <= summary["cases"] <= 30
+    if not ONLY:
+        assert 20 <= summary["cases"] <= 30
     assert summary["issue_recall_failures"] == [], summary["details"]
     assert summary["issue_precision_failures"] == []
     assert summary["retrieval_norm_recall"] == 1.0
